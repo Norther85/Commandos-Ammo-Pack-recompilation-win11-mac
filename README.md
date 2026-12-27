@@ -10,8 +10,12 @@ as the *Commandos Ammo Pack*.
 > own copy. The recompiled C is generated on your machine from your copy, and it
 > stays there: it is gitignored, like the games themselves.
 
+**Status: ready for testing, single player and multiplayer.** Neither game has been played
+from start to finish yet; [what works](#what-works) says what was checked.
+
 **To play:** [build and play on Windows](#build-and-play-on-windows), or
 [on a Mac](#build-and-play-on-a-mac). One script does the work.
+Then: [widescreen](#widescreen-windows) and [multiplayer](#multiplayer).
 
 | Behind Enemy Lines | Beyond the Call of Duty |
 |---|---|
@@ -150,19 +154,7 @@ selected one. Esc skips a video.
 On a Mac: F11 or Option+Return, F12 (hold fn if your keyboard needs it), and Ctrl+Cmd
 to let go of the mouse.
 
-### Wide picture (Windows)
-
-In the game: **Options / Video Options**, and choose the last size in the list. It is 1280x720,
-in the place of 1024x768.
-
-For another one, press **F10**, open **Wide picture, in place of 1024x768**, pick it, close the
-game and start it again. 1360x768, 1600x900 and 1920x1080 are experimental.
-
-The size counts from the next mission or menu. Nothing in the game's folder is changed: the
-wider frame and menu background are made from your own files, beside the program. Some maps
-are narrower than 1920 or 1600: what lies past their edge is black, and **+** on the number
-pad zooms in until the map fills the picture. **Off** brings 1024x768 back. In a
-network game the server says how big the missions are (below).
+### Saves
 
 Saves and settings are where the original keeps them:
 `Documents\Pyro Studios\Commandos\OUTPUT`, and
@@ -170,21 +162,70 @@ Saves and settings are where the original keeps them:
 are in `~/Library/Application Support/Commandos - Behind Enemy Lines` and
 `~/Library/Application Support/Commandos - Beyond the Call of Duty`.
 
-## Network game
+## Widescreen (Windows)
 
-1. On one computer, start the server. It is the games' own, the same for both, and
-   it shows its address. It listens on TCP ports 4321 and 4322, and on a PC 4323 for the
-   size of the missions: allow it through the firewall for other computers to join.
-   - On a PC: **Commandos - network server** in the Start menu, or `commandos-server.exe` in
-     `commandos-recomp\bel\build` or `commandos-recomp\btcod\build`. It asks for the size
-     of the missions, the same for all players: 640x480 (the original), 1280x720, or
-     1920x1080 (experimental), and starts the game's own `mpserver.exe`.
-   - On a Mac: `Commandos Server.command` in
-     `commandos-recomp/server/build-mac/Commandos Server/`. The folder can be moved.
-2. Each player: **New Game / Multiplayer Game**, a name and the server's address,
-   then **Connect to Game Server**. The first to connect is the host and picks the
-   mission. Up to six can play, on Windows and on Macs together; all need the same
-   game. If macOS asks whether the game may use the local network, choose Allow.
+The original goes up to 1024x768. Here 1280x720 takes the place of 1024x768 and shows more of
+the map. Not on a Mac yet.
+
+**Turn it on:** in the game open **Options / Video Options** and choose the last size in the
+list. It counts from the next mission or menu.
+
+**Another size:**
+
+1. Press **F10** and open **Wide picture, in place of 1024x768**.
+2. Pick a size (below).
+3. Close the game and start it again.
+4. Choose the last size in **Options / Video Options**, if it is not chosen already.
+
+| Size | |
+|---|---|
+| 1280x720 | The default, recommended |
+| 1360x768, 1600x900, 1920x1080 | Experimental |
+| Off | 1024x768, as in the original |
+
+Some maps are narrower than 1600 or 1920: what lies past their edge is black, and **+** on the
+number pad zooms in until the map fills the picture. Nothing in the game's folder is changed:
+the wider frame and menu background are made from your own files, beside the program.
+
+This is for single player. In a multiplayer game the server sets the size (below).
+
+## Multiplayer
+
+Up to six players, on Windows and on Macs together. All need the same game: Behind Enemy Lines
+and Beyond the Call of Duty cannot join each other. So far tested with two players on one
+computer; between two computers it is still to be tried.
+
+**1. Start the server**, on one computer. That computer can play too. The server is the games'
+own, one for both, and it shows its address.
+
+- On a PC: **Commandos - network server** in the Start menu, or `commandos-server.exe` in
+  `commandos-recomp\bel\build` or `commandos-recomp\btcod\build`. It asks how big the
+  missions are, for every player:
+
+  | Number | Missions | |
+  |---|---|---|
+  | 1 | 640x480 | The original, and the default |
+  | 2 | 1280x720 | Widescreen |
+  | 3 | 1920x1080 | Widescreen, experimental |
+
+- On a Mac: `Commandos Server.command` in
+  `commandos-recomp/server/build-mac/Commandos Server/`. The folder can be moved. Missions
+  are 640x480.
+
+Leave its window open: closing it ends the game for everybody.
+
+**2. Join**, each player: **New Game / Multiplayer Game**, type a name and the server's address,
+then **Connect to Game Server**. On the server's own computer the address is `127.0.0.1`. If
+macOS asks whether the game may use the local network, choose Allow.
+
+**3. Play.** The first to connect is the host and picks the mission. The players share out the
+commandos, every one of them has to be taken, and the host presses **Continue**.
+
+**If another computer cannot join:** let TCP ports 4321 and 4322 through the firewall of the
+server's computer, and on a PC 4323 too. Without 4323 that player's missions are 640x480.
+
+**With a Mac in the game** choose 640x480: a Mac does not follow the server's size yet, and
+players with different sizes in one mission have not been tested.
 
 ![Two players in one mission, each on their own screen](docs/screenshots/network-game.png)
 
