@@ -20,7 +20,7 @@ build script, both games: GOG sells them together as the *Commandos Ammo Pack*.
 | Recompiled to C | 39,780 functions, 0 lift errors | 24,113 functions, 0 lift errors |
 | Windows build | Yes | Yes |
 | Menus and missions | Yes, played into the first missions | Yes, the first mission played briefly by hand |
-| Videos | Yes, in the window | The intro plays; the others not checked |
+| Videos | Yes, in the window | Yes, in the window |
 | Window and full screen | Yes | Yes |
 | Saving and loading | Yes | Not checked |
 | Network game, Windows to Windows | Yes: two players in a mission, on one PC | Yes: two players in a mission, on one PC |

@@ -18,7 +18,7 @@ two of them.
 - **BCD network game, Windows to Windows: works.** Same setup, played by the user by hand.
   The first test crashed (below); after the fix, no crash.
 
-- **BCD single player:** the user played it by hand for about two minutes and says it works.
+- **BCD single player:** the user played it by hand for about two minutes and says the game and its videos work.
   The log shows mission `MAPA0001`, full screen and window, the scalings, no fault, a normal
   exit, and no save made.
 - At exit BCD logs `ICALL: unresolved VA 0x00682EC0` (from `0x006345AB`): a static array's
@@ -30,7 +30,7 @@ two of them.
 1. On a Mac: run `build-mac.sh` for both games; `btcod/mac/port.c` has never been
    compiled. Then Mac to Mac.
 2. Mac to Windows and Windows to Mac, on two computers.
-3. BCD by hand: a mission start to finish, the mission videos, save and load.
+3. BCD by hand: a mission start to finish, save and load.
 
 Not checked: two PCs (so far one PC over its own address), more than two players,
 `--classic`, CD music.
