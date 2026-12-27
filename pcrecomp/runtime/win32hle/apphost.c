@@ -11,6 +11,7 @@
  * set times, or as lines come into a file (--control).
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -413,6 +414,36 @@ static int bundle_defaults(const apphost_game *g, const char **game, const char 
     return 1;
 }
 
+/* A double-click on the bare program starts it in the user's home folder, where
+ * there is no game/. Then the game is in the folder beside the program, or in
+ * the .app beside it: that one has its own data folder too, so become it. */
+static const char *game_beside(const apphost_game *g, char **argv) {
+    char own[1024], p[2400];
+    struct stat st;
+    if (!hle_exe_path(own, sizeof own)) return NULL;
+    char *name = strrchr(own, '/');
+    if (!name) return NULL;
+    *name++ = 0;
+    snprintf(p, sizeof p, "%s/game/%s", own, g->exe);
+    if (stat(p, &st) == 0) {
+        snprintf(g_bundle_game, sizeof g_bundle_game, "%s/game", own);
+        snprintf(p, sizeof p, "%s/rebased", own);
+        if (stat(p, &st) == 0) snprintf(g_rebased, sizeof g_rebased, "%s", p);
+        return g_bundle_game;
+    }
+    DIR *d = opendir(own);
+    for (struct dirent *e; d && (e = readdir(d)); ) {
+        size_t n = strlen(e->d_name);
+        if (n < 5 || strcmp(e->d_name + n - 4, ".app")) continue;
+        snprintf(p, sizeof p, "%s/%s/Contents/MacOS/%s", own, e->d_name, name);
+        if (access(p, X_OK) != 0) continue;
+        fprintf(stderr, "[apphost] no game/ here: opening %s, which has it\n", e->d_name);
+        execv(p, argv);
+    }
+    if (d) closedir(d);
+    return NULL;
+}
+
 int apphost_main(const apphost_game *g, int argc, char **argv) {
     apphost = g;
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -420,7 +451,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     g_t0 = now_s();
     const char *game = "game", *cd = NULL, *data = NULL, *scale = NULL;
     int fullscreen = 0, headless = g->console, strict = 0;
-    bundle_defaults(g, &game, &cd, &data);
+    int in_app = bundle_defaults(g, &game, &cd, &data);
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strncmp(a, "-psn_", 5)) continue;       /* the Finder's process serial number, on old systems */
@@ -465,6 +496,13 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     struct stat st;
     char exe_path[1200];
     snprintf(exe_path, sizeof exe_path, "%s/%s", apphost_game_dir, g->exe);
+    if (stat(exe_path, &st) != 0 && !in_app && !strcmp(game, "game")) {
+        const char *beside = game_beside(g, argv);
+        if (beside) {
+            absolute(beside, apphost_game_dir, sizeof apphost_game_dir);
+            snprintf(exe_path, sizeof exe_path, "%s/%s", apphost_game_dir, g->exe);
+        }
+    }
     if (stat(exe_path, &st) != 0) {
         fprintf(stderr, "%s: not there. --game names the game's folder (the one with %s)\n", exe_path, g->exe);
         return 66;

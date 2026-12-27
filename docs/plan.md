@@ -140,8 +140,9 @@ also has to go back to the other projects, and so do these, made on the Mac on 2
   gives its local address before a VPN's; `select` reports a closed socket.
 - `win32hle/mss.c`: `_AIL_start_sample_at@8` and `_AIL_set_sample_loop_block@12`. BCD starts
   every sound effect through the first (`0x0059F522`).
-- `win32hle/apphost.c`: console programs (`.console`), and `--control FILE`, which a test
-  uses to click, type and take pictures in a running game.
+- `win32hle/apphost.c`: console programs (`.console`); `--control FILE`, which a test uses to
+  click, type and take pictures in a running game; and the bare program, double-clicked,
+  opens the app beside it (the user did that, and it only said that the game was not there).
 - `tools/macport/macport.py`: an app with network play says why it asks for the local network.
 
 `run_lift.py` is this project's own, but the idea is for all: it now replaces only the C files

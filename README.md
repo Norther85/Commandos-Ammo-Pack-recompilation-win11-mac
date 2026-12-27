@@ -123,10 +123,12 @@ For Macs with Apple silicon, with about 4 GB free. Tested on an M4 with macOS 26
 
    It needs [Homebrew](https://brew.sh), and offers to install the rest of what is
    missing with it.
-4. **Play.** Double-click the app. The game is inside it, so you can move it to
-   Applications. It uses Homebrew's SDL2 and ffmpeg: keep those installed.
-   - **Commandos - Behind Enemy Lines** is in `commandos-recomp/bel/build-mac/`
-   - **Commandos - Beyond the Call of Duty** is in `commandos-recomp/btcod/build-mac/`
+4. **Play.** In Finder, double-click the app, the one with the game's icon:
+   - **Commandos - Behind Enemy Lines** in `commandos-recomp/bel/build-mac/`
+   - **Commandos - Beyond the Call of Duty** in `commandos-recomp/btcod/build-mac/`
+
+   The game is inside the app, so you can move it to Applications. It uses Homebrew's
+   SDL2 and ffmpeg: keep those installed.
 
 The script also makes the server for network games (below). `./build-mac.sh --help`
 lists its options.
