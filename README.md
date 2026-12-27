@@ -22,7 +22,7 @@ build script, both games: GOG sells them together as the *Commandos Ammo Pack*.
 | Menus and missions | Yes, played into the first missions | Yes, the first mission played briefly by hand |
 | Videos | Yes, in the window | Yes, in the window |
 | Window and full screen | Yes | Yes |
-| Saving and loading | Yes | Not checked |
+| Saving and loading | Yes | Yes |
 | Network game, Windows to Windows | Yes: two players in a mission, on one PC | Yes: two players in a mission, on one PC |
 | Network game with or between Macs | Not tested | Not tested |
 | Mac (Apple silicon) | Worked in [the earlier repository](https://github.com/Norther85/Commandos-BEL-recompile-win11-mac); not rebuilt from this one yet | Written, never run |

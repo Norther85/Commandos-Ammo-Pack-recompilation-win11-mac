@@ -20,7 +20,8 @@ two of them.
 
 - **BCD single player:** the user played it by hand for about two minutes and says the game and its videos work.
   The log shows mission `MAPA0001`, full screen and window, the scalings, no fault, a normal
-  exit, and no save made.
+  exit. In a second session the user saved and loaded a game: both work, and the log shows
+  the save written and the mission loaded again. Loading it after a restart is not checked.
 - At exit BCD logs `ICALL: unresolved VA 0x00682EC0` (from `0x006345AB`): a static array's
   destructor (it calls the vector destructor `0x0062B12B` on 0x00727D48) that the catalog
   missed. It takes no arguments and the process is ending, so skipping it is harmless.
@@ -30,7 +31,7 @@ two of them.
 1. On a Mac: run `build-mac.sh` for both games; `btcod/mac/port.c` has never been
    compiled. Then Mac to Mac.
 2. Mac to Windows and Windows to Mac, on two computers.
-3. BCD by hand: a mission start to finish, save and load.
+3. BCD by hand: a mission start to finish, and a save loaded after a restart.
 
 Not checked: two PCs (so far one PC over its own address), more than two players,
 `--classic`, CD music.
