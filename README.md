@@ -13,9 +13,11 @@ as the *Commandos Ammo Pack*.
 **To play:** [build and play on Windows](#build-and-play-on-windows), or
 [on a Mac](#build-and-play-on-a-mac). One script does the work.
 
-| Main menu | In game |
+| Behind Enemy Lines | Beyond the Call of Duty |
 |---|---|
-| ![Main menu of Behind Enemy Lines](docs/screenshots/bel-menu.png) | ![A mission in Behind Enemy Lines](docs/screenshots/bel-game.png) |
+| ![Main menu of Behind Enemy Lines](docs/screenshots/bel-menu.png) | ![Main menu of Beyond the Call of Duty](docs/screenshots/bcd-menu.png) |
+| ![A mission in Behind Enemy Lines](docs/screenshots/bel-game.png) | ![The commandos in their dinghy beside a line of sea mines](docs/screenshots/bcd-game.png) |
+| ![The relay station in the first mission](docs/screenshots/bel-game-2.png) | ![A guarded beach in the first mission](docs/screenshots/bcd-game-2.png) |
 
 ## What works
 
@@ -163,6 +165,11 @@ are in `~/Library/Application Support/Commandos - Behind Enemy Lines` and
    then **Connect to Game Server**. The first to connect is the host and picks the
    mission. Up to six can play, on Windows and on Macs together; all need the same
    game. If macOS asks whether the game may use the local network, choose Allow.
+
+![Two players in one mission, each on their own screen](docs/screenshots/network-game.png)
+
+One mission, two players, the same moment: the Windows version on the left, the Mac's on
+the right.
 
 ## Options of the programs
 
