@@ -833,7 +833,22 @@ def _sse_forms():
                      'punpckhbw': '660f68c1', 'punpckhwd': '660f69c1', 'punpckhdq': '660f6ac1',
                      'punpcklbw.mem': '660f604610', 'pmuludq': '660ff4c1', 'pmuludq.mem': '660ff44610',
                      'paddb': '660ffcc1', 'paddw': '660ffdc1', 'psubb': '660ff8c1', 'psubw': '660ff9c1',
-                     'paddq': '660fd4c1', 'psubq': '660ffbc1'}.items():
+                     'paddq': '660fd4c1', 'psubq': '660ffbc1',
+                     # SSSE3/SSE4.1 integer forms (MSVC 2013's auto-vectoriser)
+                     'pmulld': '660f3840c1', 'pmullw': '660fd5c1', 'pmulhw': '660fe5c1', 'pmulhuw': '660fe4c1',
+                     'pminub': '660fdac1', 'pmaxub': '660fdec1', 'pminsb': '660f3838c1', 'pmaxsb': '660f383cc1',
+                     'pminuw': '660f383ac1', 'pmaxuw': '660f383ec1', 'pminsd': '660f3839c1',
+                     'pmaxsd': '660f383dc1', 'pminud': '660f383bc1', 'pmaxud': '660f383fc1',
+                     'pmaxsd.mem': '660f383d4610',
+                     'pabsb': '660f381cc1', 'pabsw': '660f381dc1', 'pabsd': '660f381ec1',
+                     'packsswb': '660f63c1', 'packuswb': '660f67c1', 'packssdw': '660f6bc1',
+                     'packusdw': '660f382bc1', 'packuswb.mem': '660f674610',
+                     'pmovsxbw': '660f3820c1', 'pmovsxbd': '660f3821c1', 'pmovsxbq': '660f3822c1',
+                     'pmovsxwd': '660f3823c1', 'pmovsxwq': '660f3824c1', 'pmovsxdq': '660f3825c1',
+                     'pmovzxbw': '660f3830c1', 'pmovzxbd': '660f3831c1', 'pmovzxbq': '660f3832c1',
+                     'pmovzxwd': '660f3833c1', 'pmovzxwq': '660f3834c1', 'pmovzxdq': '660f3835c1',
+                     'pmovsxwd.mem': '660f38234610', 'pmovzxwd.mem': '660f38334610',
+                     'pmovsxbw.mem': '660f38204614'}.items():
         for tag, data in (('', ps), ('.int', ints)):
             out.append(Case('sse.%s%s' % (name, tag), load + bytes.fromhex(op) + store,
                             regs={'eax': 0xFFFFFF85, 'ecx': 0x12345678}, mem={SCRATCH: data + extra}))
@@ -1467,7 +1482,7 @@ def build_harness(body, name, workdir, defines, funcs_h, base, imglen):
                                      hdr=FN_CASE.size))
         for cc in compilers():
             r = subprocess.run([cc, '-O1', '-w', '-I', rt] + ['-D' + d for d in defines]
-                               + [body_c, main_c, '-o', exe, '-lm'], capture_output=True, text=True)
+                               + [body_c, main_c, '-o', exe] + ([] if os.name == 'nt' else ['-lm']), capture_output=True, text=True)
             if r.returncode == 0:
                 return exe
             missing = set(re.findall(r"undefined reference to `(\w+)'", r.stderr)) - set(extra)

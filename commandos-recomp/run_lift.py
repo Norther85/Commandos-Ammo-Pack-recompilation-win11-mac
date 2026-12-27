@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Commandos: Beyond the Call of Duty (Ammo Pack) lift driver: work/<module>.functions.json -> src/recomp/gen/.
+"""Lift driver for both games: <game>/work/<module>.functions.json -> <game>/src/recomp/gen/.
 
-Drives pcrecomp's shared `tools/lift/generate.py` + `lift32`, as
-discworld-recomp's and shogo-recomp's run_lift.py do. One module:
-COMAN_MP.EXE (MSVC). It lifts into src/recomp/gen/<module>/; the declarations
-and the dispatch table are rebuilt from work/<module>.entries.json on every run.
+Drives pcrecomp's shared `tools/lift/generate.py` + `lift32`. One module a
+game (tools/games.py). The declarations and the dispatch table are rebuilt from
+work/<module>.entries.json on every run.
 
-    py -3 run_lift.py                       # every module
-    py -3 run_lift.py coman_mp.exe          # just this one
+    COMMANDOS_GAME=bel py -3 run_lift.py
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
@@ -33,9 +32,7 @@ from lift32 import Lifter                                  # noqa: E402
 from eh32 import resume_points                             # noqa: E402
 import pefile                                              # noqa: E402
 from pe_analyze import analyze_pe, build_iat_map           # noqa: E402
-from rebase import MODULES                                 # noqa: E402
-
-WORK = os.path.join(_HERE, 'work')
+from games import GEN as OUT, MODULES, ROOT, WORK                                 # noqa: E402
 
 # Bodies the host writes itself (src/runtime), so they are not lifted:
 # {module: {VA, ...}}. None yet for Commandos.
@@ -43,9 +40,6 @@ HOST_BODIES = {}
 # A coroutine save the host implements (Discworld Noir's scheduler needed
 # one): calls to it get an eh32 landing pad. None in Commandos.
 SCHED_SAVE = None
-
-OUT = os.path.join(_HERE, 'src', 'recomp', 'gen')
-
 
 REGS = ('eax', 'ebx', 'ecx', 'edx', 'esi', 'edi', 'ebp')
 
@@ -56,8 +50,53 @@ FILL_TABLES = {}
 
 
 # Code reached only through a register loaded with its address, which nothing
-# calls or jumps to directly: {module: [VA, ...]}, lifted as aliases. None yet.
+# calls or jumps to directly: {module: [VA, ...]}, lifted as aliases. Each
+# build of the game has its own list, in extra-entries.json under the sha256
+# of its exe, so a list found for one build is never applied to another.
+# work/<module>.extra-entries.json ({"exe_sha256": "...", "entries":
+# ["0x..."]}) is read too, for a list being tried out.
+# pcrecomp/tools/macport/liftcheck.py lists candidates: table slots and
+# loaded addresses the lift never decoded.
+# The kind it finds: Commandos has no RTTI, so the catalog seeds no vtable,
+# and methods only ever called virtually go unlifted. An ICALL to one skips
+# the call and returns eax = 0 (recomp_types.h) without popping its stdcall
+# arguments. In the 1998 CD exe, 0x00545550 (a commando standing up calls it)
+# crashed the game that way: the catalog started a function a byte early, at
+# 0x0054554F, inside the jump table that ends there, and decoded
+# `push ebx; push esi` as `add [ebx+0x56], dl`.
 EXTRA_ENTRIES = {}
+
+
+def exe_sha256(name):
+    """The sha256 of the game's own copy of the module (game/<name>, any case): it names the build."""
+    game = os.path.join(ROOT, 'game')
+    for f in sorted(os.listdir(game)) if os.path.isdir(game) else ():
+        if f.lower() == name.lower():
+            with open(os.path.join(game, f), 'rb') as fh:
+                return hashlib.sha256(fh.read()).hexdigest()
+    return None
+
+
+def extra_entries(name):
+    """EXTRA_ENTRIES[name], and this build's lists in extra-entries.json and
+    work/<name>.extra-entries.json."""
+    out, got = list(EXTRA_ENTRIES.get(name, ())), []
+    digest = exe_sha256(name)
+    with open(os.path.join(_HERE, 'extra-entries.json')) as f:
+        build = json.load(f).get(name, {}).get(digest) if digest else None
+    if build:
+        out += [int(a, 16) for a in build['entries']]
+        got.append('%d from extra-entries.json, for %s' % (len(build['entries']), build['exe']))
+    path = os.path.join(WORK, name + '.extra-entries.json')
+    if os.path.exists(path):
+        with open(path) as f:
+            trial = json.load(f)
+        if trial.get('exe_sha256') in (None, digest):
+            out += [int(a, 16) if isinstance(a, str) else a for a in trial['entries']]
+            got.append('%d from %s' % (len(trial['entries']), os.path.relpath(path, _HERE)))
+    print('    extra entries: ' + ('; '.join(got) if got else 'none for this build (sha256 %s)' % digest),
+          flush=True)
+    return out
 
 
 def register_jump_tables(md, code, cs, ce, read):
@@ -121,7 +160,7 @@ def lift_module(name, split):
         want = {e['address'] for e in json.load(open(seeds)) if cs <= e['address'] < ce} - set(byaddr)
     for a in want:
         byaddr[a] = {'address': a, 'entry_kind': 'start'}
-    for a in EXTRA_ENTRIES.get(name, ()):
+    for a in extra_entries(name):
         byaddr.setdefault(a, {'address': a, 'entry_kind': 'alias'})
 
     md = Cs(CS_ARCH_X86, CS_MODE_32)

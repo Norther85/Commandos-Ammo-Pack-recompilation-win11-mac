@@ -1,0 +1,30 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Commandos Ammo Pack",
+  "system": "PC (Windows)",
+  "type": "recomp",
+  "original": [
+    {
+      "revision": "Behind Enemy Lines, GOG 1.1 (23145)",
+      "serial": "1207662193",
+      "sha1": "f8251f1a8661dcc2c24638739aa83412a60cc282"
+    },
+    {
+      "revision": "Beyond the Call of Duty, GOG 1.1 (23150)",
+      "serial": "1207662203",
+      "sha1": "0438944c2b9c443bc1219e375ab7f8f742cf871b"
+    }
+  ],
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "Pcrecomp",
+  "approach": "Static x86-to-C recompilation of both games' exes, with one shared native host",
+  "maintainers": [
+    {
+      "name": "Norther85",
+      "link": "https://github.com/Norther85"
+    }
+  ],
+  "notes": "Commandos: Behind Enemy Lines and Beyond the Call of Duty in one project. Both recompile to C with 0 lift errors and build on Windows. Behind Enemy Lines is played into the first missions, and two-player network games work in both, between two copies on one Windows PC. Neither game is played from start to finish. The Mac port of this combined version is not tested yet."
+}

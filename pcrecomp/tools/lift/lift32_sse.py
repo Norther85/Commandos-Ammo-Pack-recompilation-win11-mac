@@ -48,6 +48,19 @@ PCMP = {'pcmpeqb': ('u8', '=='), 'pcmpeqw': ('u16', '=='), 'pcmpeqd': ('u32', '=
 PUNPCK = {'punpcklbw': ('u8', 16, 0), 'punpckhbw': ('u8', 16, 8), 'punpcklwd': ('u16', 8, 0),
           'punpckhwd': ('u16', 8, 4), 'punpckldq': ('u32', 4, 0), 'punpckhdq': ('u32', 4, 2)}
 _CT = {'u8': 'uint8_t', 'u16': 'uint16_t', 'u32': 'uint32_t', 'u64': 'uint64_t'}
+# pminXX/pmaxXX on xmm (SSE2 has ub and sw; SSE4.1 the rest): (lane kind, the
+# comparison under which the source lane wins).
+MINMAX = {'pminub': ('u8', '<'), 'pmaxub': ('u8', '>'), 'pminsb': ('i8', '<'), 'pmaxsb': ('i8', '>'),
+          'pminuw': ('u16', '<'), 'pmaxuw': ('u16', '>'),
+          'pminsd': ('i32', '<'), 'pmaxsd': ('i32', '>'), 'pminud': ('u32', '<'), 'pmaxud': ('u32', '>')}
+# packXXX on xmm: (wide lane kind, wide lanes per register, narrow kind, low, high).
+PACK = {'packsswb': ('i16', 8, 'u8', -128, 127), 'packuswb': ('i16', 8, 'u8', 0, 255),
+        'packssdw': ('i32', 4, 'u16', -32768, 32767), 'packusdw': ('i32', 4, 'u16', 0, 65535)}
+# pmovsx/pmovzx: (source lane bits, destination lane bits, sign-extend).
+PMOVX = {f'pmov{x}x{a}{b}': (sb, db, x == 's')
+         for x in 'sz'
+         for (a, sb) in (('b', 8), ('w', 16), ('d', 32))
+         for (b, db) in (('w', 16), ('d', 32), ('q', 64)) if db > sb}
 
 
 def _xi(op):
@@ -258,6 +271,55 @@ def lift_sse(L, m, ops, comment):
         o = '>' if m == 'pmaxsw' else '<'
         return one(f"{{ xmm_t _s = {X(s)}; for (int _k = 0; _k < 8; _k++) "
                    f"if (_s.i16[_k] {o} _xmm[{di}].i16[_k]) _xmm[{di}].i16[_k] = _s.i16[_k]; }}")
+    # ---- SSSE3/SSE4.1 integer forms (MSVC 2013's auto-vectoriser) ------------
+    # pmin/pmax on signed and unsigned bytes, words and dwords.
+    if m in MINMAX and di is not None:
+        k, o = MINMAX[m]
+        n = 128 // int(k[1:])
+        rd = f"(int8_t)_s.u8[_k]" if k == 'i8' else f"_s.{k}[_k]"
+        dd = f"(int8_t)_xmm[{di}].u8[_k]" if k == 'i8' else f"_xmm[{di}].{k}[_k]"
+        uk = {'i8': 'u8'}.get(k, k)
+        return one(f"{{ xmm_t _s = {X(s)}; for (int _k = 0; _k < {n}; _k++) "
+                   f"if ({rd} {o} {dd}) _xmm[{di}].{uk}[_k] = _s.{uk}[_k]; }}")
+    # pmulld: the low 32 bits of each product (unsigned, so it wraps in C too).
+    if m == 'pmulld' and di is not None:
+        return one(f"{{ xmm_t _s = {X(s)}; for (int _k = 0; _k < 4; _k++) "
+                   f"_xmm[{di}].u32[_k] = _xmm[{di}].u32[_k] * _s.u32[_k]; }}")
+    # pmullw/pmulhw/pmulhuw on xmm.
+    if m in ('pmullw', 'pmulhw', 'pmulhuw') and di is not None:
+        if m == 'pmulhuw':
+            e = f"(uint16_t)(((uint32_t)_xmm[{di}].u16[_k] * _s.u16[_k]) >> 16)"
+        else:
+            e = f"(uint16_t)(((int32_t)_xmm[{di}].i16[_k] * _s.i16[_k]) >> {16 if m == 'pmulhw' else 0})"
+        return one(f"{{ xmm_t _s = {X(s)}; for (int _k = 0; _k < 8; _k++) _xmm[{di}].u16[_k] = {e}; }}")
+    # pabsb/w/d: |x| of each signed lane (the most negative stays as it is).
+    if m in ('pabsb', 'pabsw', 'pabsd') and di is not None:
+        k, n, t = {'b': ('u8', 16, 'int8_t'), 'w': ('u16', 8, 'int16_t'), 'd': ('u32', 4, 'int32_t')}[m[-1]]
+        return one(f"{{ xmm_t _s = {X(s)}; for (int _k = 0; _k < {n}; _k++) {{ {t} _v = ({t})_s.{k}[_k]; "
+                   f"_xmm[{di}].{k}[_k] = _v < 0 ? ({_CT[k]})(0u - ({_CT[k]})_v) : ({_CT[k]})_v; }} }}")
+    # pack with saturation: the destination's lanes, then the source's.
+    if m in PACK and di is not None:
+        wk, wn, nk, lo, hi = PACK[m]
+        wt = 'int16_t' if wk == 'i16' else 'int32_t'
+        return one(f"{{ xmm_t _s = {X(s)}, _d = _xmm[{di}]; for (int _k = 0; _k < {2 * wn}; _k++) {{ "
+                   f"{wt} _v = _k < {wn} ? _d.{wk}[_k] : _s.{wk}[_k - {wn}]; "
+                   f"_xmm[{di}].{nk}[_k] = ({_CT[nk]})(_v < {lo} ? {lo} : _v > {hi} ? {hi} : _v); }} }}")
+    # pmovsx/pmovzx: the low lanes of the source widened. A memory source is
+    # only as wide as the lanes it supplies (8, 4 or 2 bytes).
+    if m in PMOVX and di is not None:
+        sb, db, signed = PMOVX[m]
+        n = 128 // db
+        st = {8: 'int8_t', 16: 'int16_t', 32: 'int32_t'}[sb] if signed else _CT['u%d' % sb]
+        dt = {16: 'int16_t', 32: 'int32_t', 64: 'int64_t'}[db] if signed else _CT['u%d' % db]
+        if _xi(s) is not None:
+            src = f"_s.u{sb}[_k]" if sb != 8 else "_s.u8[_k]"
+            pre = f"xmm_t _s = _xmm[{_xi(s)}];"
+        else:
+            src = f"MEM{sb}({addr(s)} + _k * {sb // 8})"
+            pre = ''
+        return one(f"{{ {pre} xmm_t _r; for (int _k = 0; _k < {n}; _k++) "
+                   f"_r.u{db}[_k] = (uint{db}_t)({dt})({st}){src}; _xmm[{di}] = _r; }}")
+
     if m == 'pextrw' and _xi(s) is not None:
         return one(f"{L._fmt_write(d, f'(uint32_t)_xmm[{_xi(s)}].u16[{ops[2].imm & 7}]')};")
     if m == 'pinsrw' and di is not None:

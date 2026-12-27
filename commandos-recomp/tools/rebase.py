@@ -1,31 +1,21 @@
 #!/usr/bin/env python3
-"""Put every module Commandos: Beyond the Call of Duty runs at its fixed VA, in work/rebased/.
+"""Put every module the game runs at its fixed VA, in <game>/work/rebased/.
 
-COMAN_MP.EXE (Pyro Studios, GOG 2009 build, MSVC 8.0) is the only lifted module, and it
-stays at its linked base, 0x00400000, so nothing is relocated. The step is
-kept (and named) as in discworld-recomp and shogo-recomp: it is where byte
-patches go, and catalog.py and run_lift.py read MODULES from here.
-mss32.dll (Miles Sound System) is not lifted: the 32-bit host loads it
-natively from the game folder.
+One lifted module a game (tools/games.py), and it stays at its linked base,
+0x00400000, so nothing is relocated. The step is kept (and named) as in the
+other recompilations: it is where byte patches go. mss32.dll (Miles Sound
+System) is not lifted: the 32-bit host loads it from the game folder.
 
-    py -3 tools/rebase.py            # game/ -> work/rebased/
+    COMMANDOS_GAME=bel py -3 tools/rebase.py     # bel/game/ -> bel/work/rebased/
 """
 import hashlib
 import os
 import sys
 import pefile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I leaves it out
+from games import KNOWN, MODULES, ROOT, WORK  # noqa: E402
 
-# module -> base. Keep in step with src/runtime/host.c.
-MODULES = {
-    'coman_mp.exe': 0x00400000,   # linked base: unchanged
-}
-# The exe this project was made with: the GOG release of Beyond the Call of
-# Duty (setup_commandos_-_beyond_the_call_of_duty_1.1_(23150).exe), coman_mp.exe
-# linked 2009-09-10. Other versions need the addresses in host.c checked.
-KNOWN = {'coman_mp.exe': '513df4d9d5e165fd57d295d3c137bacbb00fc344eca472ba4ef627c89b776367'}
 # Byte patches applied to the images, before lifting: (module, VA, the
 # original bytes, the new ones). Each is checked against the original.
 PATCHES = []
@@ -61,13 +51,16 @@ def find(game, name):
 
 def main():
     game = os.path.join(ROOT, 'game')
-    out = os.path.join(ROOT, 'work', 'rebased')
+    out = os.path.join(WORK, 'rebased')
     os.makedirs(out, exist_ok=True)
     for name, base in MODULES.items():
         raw = open(find(game, name), 'rb').read()
         digest = hashlib.sha256(raw).hexdigest()
-        if KNOWN.get(name) and digest != KNOWN[name]:
-            print('warning: %s is not the known retail exe (sha256 %s); addresses may differ' % (name, digest))
+        known = KNOWN.get(name, {})
+        if known and digest not in known:
+            print('warning: %s is not an exe this project knows (sha256 %s); addresses may differ' % (name, digest))
+        elif known:
+            print('%s: %s' % (name, known[digest]))
         img = bytearray(rebase(raw, base))
         pe = pefile.PE(data=bytes(img))
         for mod, va, old, new in PATCHES:

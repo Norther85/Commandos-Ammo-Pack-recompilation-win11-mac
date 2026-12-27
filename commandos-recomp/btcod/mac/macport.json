@@ -1,0 +1,9 @@
+{
+  "game": "game",
+  "smoke": {
+    "seconds": 45,
+    "shots": [8, 25, 42],
+    "input": ["--key", "3", "esc"],
+    "why": "Esc skips the intro movie. Not run on a Mac yet: the Windows build shows the menu at 8 s and, left alone, goes into a mission by itself."
+  }
+}

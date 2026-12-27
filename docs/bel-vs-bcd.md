@@ -7,7 +7,7 @@ re-releases (the ones GOG sells as the *Commandos Ammo Pack*).
 | | BEL | Beyond the Call of Duty (BCD) |
 |---|---|---|
 | Exe | `comandos.exe`, 3,715,072 bytes | `coman_mp.exe`, 3,133,440 bytes |
-| SHA-256 | (see the BEL project) | `513df4d9d5e165fd57d295d3c137bacbb00fc344eca472ba4ef627c89b776367` |
+| SHA-256 | `349fab97a81f0e1403adaac410d38a08b0bb92f8399405715e6e0c640a2d0dd7` | `513df4d9d5e165fd57d295d3c137bacbb00fc344eca472ba4ef627c89b776367` |
 | Linked | 2009-09-03 13:38 UTC | 2009-09-10 14:00 UTC |
 | Linker | MSVC 8.0 (VS 2005) | MSVC 8.0 (VS 2005) |
 | Base, relocations | 0x00400000, none | 0x00400000, none |
@@ -25,8 +25,8 @@ re-releases (the ones GOG sells as the *Commandos Ammo Pack*).
 
 The PDB paths say it: the expansion is a **fork of BEL's source tree**
 (`c:\CommandosMP\COMAN_MP\...` beside `c:\WARGAME\COMANDO\...`), built with the
-same compiler a week later. Same engine, same DirectDraw/Miles/DirectPlay
-(WSOCK32) stack, same kind of data (`.MIS` missions, `.WAD` maps, `.RLE`
+same compiler a week later. Same engine, same DirectDraw/Miles/WSOCK32
+stack, same kind of data (`.MIS` missions, `.WAD` maps, `.RLE`
 sprites, `.ROL` tutorials). That is why the BEL host was reused nearly as is.
 
 ## Imports
@@ -44,13 +44,13 @@ differences, and what they meant for the host:
 The BEL host translates the pointer and the window between screen and
 640x480 frame pixels with shims on the user32 calls the game makes. BCD reads
 the pointer through `ScreenToClient`/`MapWindowPoints` instead of
-`ClientToScreen`, so `ammo-recomp/src/runtime/host.c` adds shims for those two
+`ClientToScreen`, so `commandos-recomp/src/runtime/host.c` adds shims for those two
 (identity for the game's window: to the game it is the whole screen at 0,0).
 The BEL shims for functions BCD does not import are simply never bound.
 
 ## Code: how much is shared
 
-`ammo-recomp/tools/compare_bel.py` disassembles every catalogued function of
+`commandos-recomp/tools/compare_bel.py` disassembles every catalogued function of
 both exes and fingerprints it with every in-image address (call targets,
 globals, strings, vtables) blanked out, so the same source compiled into a
 different layout still matches. Functions of 16 bytes or more, no thunks, no
@@ -84,7 +84,7 @@ Reading it:
   behaves differently from BEL: `sub_0067C360` (14.8 KB), `sub_006781A0`
   (14.0 KB), `sub_005BFEE0` (10.9 KB), `sub_006804E0` (9.9 KB),
   `sub_0054C5A0` (9.8 KB), `sub_00519FA0` (9.2 KB), `sub_004A3190` (6.2 KB).
-  The full lists are in `ammo-recomp/work/compare_bel.json` after a run.
+  The full lists are in `commandos-recomp/work/compare_bel.json` after a run.
 
 **Consequence for the project:** BEL's *addresses* do not carry over (nothing
 in BCD sits where it does in BEL), but its *approach and host* do. Anything

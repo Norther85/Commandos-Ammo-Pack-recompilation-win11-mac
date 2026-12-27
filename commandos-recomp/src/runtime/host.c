@@ -1,15 +1,18 @@
 /*
- * Commandos: Beyond the Call of Duty (the "Ammo Pack" expansion) - static
- * recompilation host. Derived from the Behind Enemy Lines host
- * (Norther85/Commandos-BEL-recompile-win11-mac, commandos-recomp/src/runtime/host.c);
- * docs/bel-vs-bcd.md lists what had to change for COMAN_MP.EXE.
+ * The Commandos Ammo Pack - static recompilation host for Windows. One source
+ * for both games; each game's CMakeLists.txt (bel/, btcod/) says which:
+ *   EXE_NAME    the lifted exe, as in the game's folder (tools/games.py)
+ *   HOST_ID     this program's name; its .ini, .reg and .log are called after it
+ *   GAME_TITLE  the window's title
+ *   REG_VERSION the game's registry key, SOFTWARE\Pyro\Commandos\<REG_VERSION>
+ *   TICK_OBJ    the global holding the mission object, for --profile (0: unknown)
+ * docs/bel-vs-bcd.md compares the two exes.
  *
  * A 32-bit host on pcrecomp's runtime/native32 (the native bridge, callbacks
- * and machine lock; see its header), laid out like discworld-recomp's and
- * shogo-recomp's. One guest module, lifted: COMAN_MP.EXE (Pyro Studios, GOG
- * 2009 build, MSVC 8.0), at its linked base 0x00400000. Its other DLLs are Windows' own and
- * the game's Miles Sound System (mss32.dll), which is loaded natively from
- * the game folder.
+ * and machine lock; see its header). One guest module, lifted, at its linked
+ * base 0x00400000. Its other DLLs are Windows' own (WSOCK32 for multiplayer
+ * too) and the game's Miles Sound System (mss32.dll), loaded natively from the
+ * game folder.
  *
  * This file:
  *   - maps and binds the exe, and enters it on a thread with a large stack;
@@ -17,27 +20,31 @@
  *   - the picture: each blit to the primary can be taken
  *     (native32_on_present_take) and shown by pcrecomp's presenter, or with
  *     --classic the game draws itself;
- *   - diagnostics: crash reports (commandos_mp_crash.log), a watchdog, --shot.
+ *   - diagnostics: crash reports (<HOST_ID>_crash.log), a watchdog, --shot, and
+ *     the scripted input the tests use.
  *
- * Linked at /BASE:0x60000000 (CMakeLists.txt) so 0x00400000 is free.
+ * Linked at /BASE:0x60000000 (commandos.cmake) so 0x00400000 is free.
  */
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <windows.h>
 #include <stdarg.h>
+#include <share.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <dbghelp.h>
 #include <mmsystem.h>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
 #pragma comment(lib, "winmm.lib")
 
 #include "native32.h"
 #include "recomp_trace.h"
 #include "present/present.h"
 
-/* ---- the guest module: same base as tools/rebase.py ---------------------- */
-#define EXE_NAME "coman_mp.exe"
+/* ---- the guest module: same base as tools/games.py ----------------------- */
 #define EXE_BASE 0x00400000u
 
 static char g_game_dir[MAX_PATH];
@@ -180,6 +187,10 @@ static void shim_SetUnhandledExceptionFilter(void);
 static void shim_PeekMessageA(void);
 static void shim_GetCursorPos(void);
 static void shim_SetCursorPos(void);
+static void shim_GetKeyState(void);
+static void shim_GetFocus(void);
+static void shim_GetActiveWindow(void);
+static void shim_GetForegroundWindow(void);
 static void shim_WindowFromPoint(void);
 static void shim_ClientToScreen(void);
 static void shim_ScreenToClient(void);
@@ -190,7 +201,22 @@ static void shim_GetWindowRect(void);
 static void shim_SetWindowPos(void);
 static void shim_MoveWindow(void);
 static void shim_SetWindowLongA(void);
+/* --saves DIR: another folder in place of the user's Documents, where the game
+ * keeps its profile and saves. For tests, and for two players on one PC. */
+static char g_saves_dir[MAX_PATH];
+static void shim_SHGetFolderPathA(void) {                /* (wnd, csidl, token, flags, path) */
+    typedef HRESULT(WINAPI* fn_t)(HWND, int, HANDLE, DWORD, char*);
+    char* out = (char*)(uintptr_t)ARG(4);
+    if (g_saves_dir[0]) lstrcpynA(out, g_saves_dir, MAX_PATH), g_eax = S_OK;
+    else {
+        fn_t real = (fn_t)(void*)GetProcAddress(LoadLibraryA("shell32.dll"), "SHGetFolderPathA");
+        g_eax = real ? (uint32_t)real((HWND)(uintptr_t)ARG(0), (int)ARG(1), (HANDLE)(uintptr_t)ARG(2), ARG(3), out) : (uint32_t)E_FAIL;
+    }
+    g_esp += 4 + 5 * 4;
+}
+
 static native32_shim_t g_shims[] = {
+    { "SHGetFolderPathA", shim_SHGetFolderPathA },
     { "ExitProcess", shim_ExitProcess },
     { "GetModuleHandleA", shim_GetModuleHandleA },
     { "GetModuleFileNameA", shim_GetModuleFileNameA },
@@ -203,6 +229,10 @@ static native32_shim_t g_shims[] = {
     { "PeekMessageA", shim_PeekMessageA },
     { "GetCursorPos", shim_GetCursorPos },
     { "SetCursorPos", shim_SetCursorPos },
+    { "GetKeyState", shim_GetKeyState },
+    { "GetFocus", shim_GetFocus },
+    { "GetActiveWindow", shim_GetActiveWindow },
+    { "GetForegroundWindow", shim_GetForegroundWindow },
     { "WindowFromPoint", shim_WindowFromPoint },
     { "ClientToScreen", shim_ClientToScreen },
     { "ScreenToClient", shim_ScreenToClient },
@@ -216,11 +246,12 @@ static native32_shim_t g_shims[] = {
 };
 
 /* ---- the registry --------------------------------------------------------
- * HKLM\SOFTWARE\Pyro\Commandos\1.0MP is what the expansion reads (BEL reads
- * ...\1.0; the GOG installer writes 1.0MP\DirIns and Type=2): DirCd, where
- * the CD is, and DirIns, where the game was installed. Without the key the game stops at start-up with "DIRECTX 5 NOT
- * FOUND". It is served from commandos.reg beside the host (native32_registry),
- * made on the first run (commandos_mp.reg); nothing is written to the real registry. */
+ * HKLM\SOFTWARE\Pyro\Commandos\1.0 (the expansion: 1.0MP) is what the
+ * original installers wrote: DirCd, where the CD is, and DirIns, where the
+ * game was installed. Without the key the game stops at start-up with "DIRECTX
+ * 5 NOT FOUND". It is served from a file beside the host (native32_registry),
+ * made on the first run; nothing is written to the real registry. The file
+ * names the game's folder, so it is made again when that has moved. */
 static void reg_escape(char* out, size_t n, const char* in) {
     size_t k = 0;
     for (; *in && k + 2 < n; in++) {
@@ -232,14 +263,22 @@ static void reg_escape(char* out, size_t n, const char* in) {
 
 static int registry_setup(void) {
     char file[MAX_PATH];
-    _snprintf(file, sizeof file - 1, "%s\\commandos_mp.reg", g_host_dir);
+    _snprintf(file, sizeof file - 1, "%s\\" HOST_ID ".reg", g_host_dir);
     file[sizeof file - 1] = 0;
-    if (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) {
-        char dir[2 * MAX_PATH];
-        reg_escape(dir, sizeof dir, g_game_dir);
+    char dir[2 * MAX_PATH], line[2 * MAX_PATH + 32], want[2 * MAX_PATH + 32];
+    int same = 0;
+    reg_escape(dir, sizeof dir, g_game_dir);
+    _snprintf(want, sizeof want - 1, "\"DirIns\"=\"%s\\\\\"", dir);
+    want[sizeof want - 1] = 0;
+    FILE* have = fopen(file, "r");
+    if (have) {
+        while (fgets(line, sizeof line, have)) if (!_strnicmp(line, want, strlen(want))) same = 1;
+        fclose(have);
+    }
+    if (!same) {
         FILE* f = fopen(file, "w");
         if (!f) { fprintf(stderr, "cannot write %s\n", file); return 0; }
-        fprintf(f, "REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Pyro\\Commandos\\1.0MP]\n"
+        fprintf(f, "REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Pyro\\Commandos\\" REG_VERSION "]\n"
                    "\"DirCd\"=\"%s\\\\\"\n\"DirIns\"=\"%s\\\\\"\n\n", dir, dir);
         fclose(f);
         printf("  made %s\n", file);
@@ -249,7 +288,7 @@ static int registry_setup(void) {
 
 /* ---- the picture: pcrecomp's presenter ----------------------------------- */
 present_hooks present_title = {
-    .name = "Commandos: Beyond the Call of Duty", .ini = "commandos_mp.ini", .section = "display",
+    .name = GAME_TITLE, .ini = HOST_ID ".ini", .section = "display",
     .shape_w = 4, .shape_h = 3,
 };
 
@@ -290,9 +329,11 @@ static LRESULT CALLBACK active_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return DefWindowProcA(h, m, wp, lp);
     return CallWindowProcA(g_active_proc, h, m, wp, lp);
 }
+static int g_headless;                 /* --headless */
 static void keep_active(HWND w) {
     g_active_proc = (WNDPROC)SetWindowLongPtrA(w, GWLP_WNDPROC, (LONG_PTR)active_proc);
     PostMessageA(w, WM_ACTIVATEAPP, TRUE, 0);   /* through the game's loop, on its thread */
+    if (g_headless) SetActiveWindow(w), SetFocus(w);   /* nobody else will, on the hidden desktop */
 }
 
 /* The presenter's thread. Showing a frame (Direct3D's Present) waits for the
@@ -427,8 +468,28 @@ static void shim_PeekMessageA(void) {
     g_eax = (uint32_t)native32_peek_message(msg, w, lo, hi, rm);   /* other guest threads may run meanwhile */
     g_esp += 4 + 5 * 4;
 }
+static volatile LONG g_test_pointer, g_test_x, g_test_y;
+/* A test's key (--key): posted, so Windows' own key state does not have it, and
+ * the games ask for that to skip a video. */
+static volatile LONG g_test_key;
+/* On the hidden desktop (--headless) no window gets the focus, and the games
+ * take keys and the pointer only with it: there it is always theirs. */
+static HWND test_focus(HWND real) { return !real && g_headless && g_game_hwnd ? g_game_hwnd : real; }
+static void shim_GetFocus(void) { g_eax = (uint32_t)(uintptr_t)test_focus(GetFocus()); g_esp += 4; }
+static void shim_GetActiveWindow(void) { g_eax = (uint32_t)(uintptr_t)test_focus(GetActiveWindow()); g_esp += 4; }
+static void shim_GetForegroundWindow(void) { g_eax = (uint32_t)(uintptr_t)test_focus(GetForegroundWindow()); g_esp += 4; }
+static void shim_GetKeyState(void) {
+    g_eax = g_test_key && (LONG)ARG(0) == g_test_key ? 0xFFFF8000u : (uint32_t)(int32_t)GetKeyState((int)ARG(0));
+    g_esp += 4 + 1 * 4;
+}
 static void shim_GetCursorPos(void) {
     POINT* p = (POINT*)(uintptr_t)ARG(0);
+    if (g_test_pointer) {                /* --click: the test's pointer, in frame pixels */
+        p->x = g_test_x, p->y = g_test_y;
+        g_eax = 1;
+        g_esp += 4 + 1 * 4;
+        return;
+    }
     g_eax = GetCursorPos(p);
     if (g_eax && ours(NULL)) {
         int x, y;
@@ -468,8 +529,8 @@ static void shim_ClientToScreen(void) {
     g_eax = ours(w) && w ? 1 : ClientToScreen(w, (POINT*)(uintptr_t)ARG(1));   /* the window is at (0, 0) */
     g_esp += 4 + 2 * 4;
 }
-/* The expansion's exe imports ScreenToClient and MapWindowPoints where BEL
- * has ClientToScreen: to the game its window is the whole screen at (0, 0),
+/* Beyond the Call of Duty imports ScreenToClient and MapWindowPoints where
+ * Behind Enemy Lines has ClientToScreen: to the game its window is the whole screen at (0, 0),
  * and the pointer (shim_GetCursorPos) is already in frame pixels, so both
  * are the identity for the game's window. */
 static void shim_ScreenToClient(void) {
@@ -632,7 +693,7 @@ static LONG crash_report(EXCEPTION_POINTERS* ep) {
     DWORD w;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), g_crash_buf, (DWORD)g_crash_len, &w, NULL);
     char path[MAX_PATH];
-    _snprintf(path, sizeof path - 1, "%s\\commandos_mp_crash.log", g_host_dir);
+    _snprintf(path, sizeof path - 1, "%s\\" HOST_ID "_crash.log", g_host_dir);
     path[sizeof path - 1] = 0;
     HANDLE f = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f != INVALID_HANDLE_VALUE) {
@@ -667,8 +728,8 @@ static LONG WINAPI crash_unhandled(EXCEPTION_POINTERS* ep) { return crash_report
 static void shim_SetUnhandledExceptionFilter(void) { g_eax = 0; g_esp += 4 + 4; }
 
 /* ---- --shot S FILE: the presenter's last frame, as a .bmp ---------------- */
-static DWORD g_shot_s[8];
-static char g_shot_file[8][MAX_PATH];
+static DWORD g_shot_s[24];
+static char g_shot_file[24][MAX_PATH];
 static int g_shots;
 
 static void shot(const char* file) {
@@ -695,28 +756,179 @@ static void shot(const char* file) {
     free(out);
 }
 
-/* ---- --key S VK: a key press posted to the game's window at S seconds ------
+/* ---- scripted input, for tests, in the order given ------------------------
+ *   --key S VK       a key press posted to the game's window at S seconds
+ *   --type S TEXT    each letter of TEXT as a key press
+ *   --click S X Y    the pointer put at X,Y (the game's 640x480) and clicked
  * ---- --profile S N: where the game thread is, sampled each ms for N s ----- */
-static DWORD g_key_s[16], g_key_vk[16];
-static int g_keys;
+typedef struct { DWORD at; char kind; int a, b; const char* text; } event_t;
+static event_t g_events[64];
+static int g_event_n;
 static DWORD g_prof_s, g_prof_n;
 
-static DWORD WINAPI key_thread(LPVOID unused) {
-    (void)unused;
-    DWORD t0 = GetTickCount();
-    for (int i = 0; i < g_keys; i++) {
-        DWORD at = t0 + g_key_s[i] * 1000, now = GetTickCount();
-        if (at > now) Sleep(at - now);
+static void press(HWND w, UINT vk) {
+    UINT sc = MapVirtualKeyA(vk, 0);
+    g_test_key = vk;
+    PostMessageA(w, WM_KEYDOWN, vk, 1 | (sc << 16));
+    Sleep(80);
+    g_test_key = 0;
+    PostMessageA(w, WM_KEYUP, vk, 1 | (sc << 16) | 0xC0000000u);
+}
+static void do_event(const event_t* e) {
+    {
         HWND w = g_game_hwnd;
         if (!w) EnumWindows(find_game_window, (LPARAM)&w);
-        if (!w) continue;
-        UINT sc = MapVirtualKeyA(g_key_vk[i], 0);
-        PostMessageA(w, WM_KEYDOWN, g_key_vk[i], 1 | (sc << 16));
-        Sleep(80);
-        PostMessageA(w, WM_KEYUP, g_key_vk[i], 1 | (sc << 16) | 0xC0000000u);
-        printf("[key] %lu s: vk %02lX\n", g_key_s[i], g_key_vk[i]);
+        if (!w) { printf("[event] %lu s: no window\n", e->at); return; }
+        if (e->kind == 'k') press(w, (UINT)e->a);
+        else if (e->kind == 't') {
+            for (const char* c = e->text; *c; c++) {
+                SHORT v = VkKeyScanA(*c);
+                if (v == -1) continue;
+                press(w, (UINT)(v & 0xFF));
+                Sleep(80);
+            }
+        } else {
+            /* the presenter takes a mouse message's place for window pixels */
+            RECT rc;
+            int cx = 0, cy = 0, x, y;
+            GetClientRect(w, &rc);
+            for (; cx < rc.right; cx++) { x = cx, y = 0; if (!present_client_to_frame(w, &x, &y) || x >= e->a) break; }
+            for (; cy < rc.bottom; cy++) { x = 0, y = cy; if (!present_client_to_frame(w, &x, &y) || y >= e->b) break; }
+            LPARAM at_xy = MAKELPARAM(cx ? cx : e->a, cy ? cy : e->b);
+            g_test_x = e->a, g_test_y = e->b, g_test_pointer = 1;
+            PostMessageA(w, WM_MOUSEMOVE, 0, at_xy);
+            Sleep(200);
+            g_test_key = VK_LBUTTON;
+            PostMessageA(w, WM_LBUTTONDOWN, MK_LBUTTON, at_xy);
+            Sleep(120);
+            g_test_key = 0;
+            PostMessageA(w, WM_LBUTTONUP, 0, at_xy);
+        }
+        printf("[event] %lu s: %c %d %d %s\n", e->at, e->kind, e->a, e->b, e->text ? e->text : "");
+    }
+}
+static DWORD WINAPI event_thread(LPVOID unused) {
+    (void)unused;
+    DWORD t0 = GetTickCount();
+    for (int i = 0; i < g_event_n; i++) {
+        DWORD at = t0 + g_events[i].at * 1000, now = GetTickCount();
+        if ((int)(at - now) > 0) Sleep(at - now);
+        do_event(&g_events[i]);
     }
     return 0;
+}
+
+/* --control FILE: a test drives the running game by adding lines to FILE:
+ * "click X Y", "key VK", "type TEXT", "shot FILE.bmp", "quit". */
+static char g_control[MAX_PATH];
+static DWORD WINAPI control_thread(LPVOID unused) {
+    (void)unused;
+    static char line[1024];
+    DWORD t0 = GetTickCount();
+    long pos = 0;
+    for (;; Sleep(50)) {
+        FILE* f = _fsopen(g_control, "rb", _SH_DENYNO);
+        if (!f) continue;
+        fseek(f, pos, SEEK_SET);
+        while (fgets(line, sizeof line, f) && strchr(line, '\n')) {
+            pos = ftell(f);
+            line[strcspn(line, "\r\n")] = 0;
+            event_t e = { (GetTickCount() - t0) / 1000 };
+            if (sscanf(line, "click %d %d", &e.a, &e.b) == 2) e.kind = 'c', do_event(&e);
+            else if (!strncmp(line, "key ", 4)) e.kind = 'k', e.a = strtol(line + 4, NULL, 0), do_event(&e);
+            else if (!strncmp(line, "type ", 5)) e.kind = 't', e.text = line + 5, do_event(&e);
+            else if (!strncmp(line, "shot ", 5)) shot(line + 5);
+            else if (!strcmp(line, "quit")) { printf("[event] quit\n"); ExitProcess(0); }
+        }
+        fclose(f);
+    }
+}
+
+/* This program's sound off (--headless) or on, in Windows' mixer. Windows
+ * remembers it from the last run, so every run says it. */
+static void session_mute(int on) {
+    static const GUID enum_c = { 0xBCDE0395, 0xE52F, 0x467C, { 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E } };
+    static const GUID enum_i = { 0xA95664D2, 0x9614, 0x4F35, { 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6 } };
+    static const GUID mgr_i = { 0xBFA971F1, 0x4D5E, 0x40BB, { 0x93, 0x5E, 0x96, 0x70, 0x39, 0xBF, 0xBE, 0xE4 } };
+    IMMDeviceEnumerator* en = NULL;
+    IMMDevice* dev = NULL;
+    IAudioSessionManager* mgr = NULL;
+    ISimpleAudioVolume* v = NULL;
+    HRESULT co = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (SUCCEEDED(CoCreateInstance(&enum_c, NULL, CLSCTX_ALL, &enum_i, (void**)&en)) &&
+        SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &dev)) &&
+        SUCCEEDED(IMMDevice_Activate(dev, &mgr_i, CLSCTX_ALL, NULL, (void**)&mgr)) &&
+        SUCCEEDED(IAudioSessionManager_GetSimpleAudioVolume(mgr, NULL, 0, &v)))
+        ISimpleAudioVolume_SetMute(v, on, NULL);
+    if (v) ISimpleAudioVolume_Release(v);
+    if (mgr) IAudioSessionManager_Release(mgr);
+    if (dev) IMMDevice_Release(dev);
+    if (en) IMMDeviceEnumerator_Release(en);
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+/* The first process of a run that is not played in this console:
+ *   - a double-click: Windows made a console for it, which is closed, and the
+ *     game logs to <HOST_ID>.log beside the program instead;
+ *   - --headless: the game's windows go to a desktop nobody sees, and its sound
+ *     is off. Several can run at once (the multiplayer tests).
+ * It starts the program again that way and waits. Returns -1 in the program
+ * itself. The job ends the game when this process is ended. */
+#define STARTED_ENV "COMMANDOS_STARTED"
+static int own_console(void) {
+    DWORD ids[2];
+    return GetConsoleProcessList(ids, 2) == 1;
+}
+static int starter(int headless, int clicked) {
+    char v[8], me[MAX_PATH], desk[64], log_file[MAX_PATH];
+    if (GetEnvironmentVariableA(STARTED_ENV, v, sizeof v) || (!headless && !clicked)) return -1;
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    HANDLE log = INVALID_HANDLE_VALUE;
+    DWORD flags = CREATE_SUSPENDED, code = 1;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    if (headless) {
+        _snprintf(desk, sizeof desk, "commandos%lu", GetCurrentProcessId());
+        if (!CreateDesktopA(desk, NULL, NULL, 0, GENERIC_ALL, NULL)) {
+            fprintf(stderr, "no hidden desktop (%lu)\n", GetLastError());
+            return 1;
+        }
+        si.lpDesktop = desk;
+    }
+    if (clicked) {
+        SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+        _snprintf(log_file, sizeof log_file - 1, "%s\\" HOST_ID ".log", g_host_dir);
+        log_file[sizeof log_file - 1] = 0;
+        log = CreateFileA(log_file, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (log != INVALID_HANDLE_VALUE) si.hStdOutput = si.hStdError = log;
+        si.hStdInput = NULL;
+        FreeConsole();
+        flags |= CREATE_NO_WINDOW;
+    }
+    HANDLE job = CreateJobObjectA(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { 0 };
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+    GetModuleFileNameA(NULL, me, MAX_PATH);
+    SetEnvironmentVariableA(STARTED_ENV, "1");
+    if (!CreateProcessA(me, GetCommandLineA(), NULL, NULL, TRUE, flags, NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "cannot start the game (%lu)\n", GetLastError());
+        return 1;
+    }
+    AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (clicked && code) {
+        char msg[MAX_PATH + 128];
+        _snprintf(msg, sizeof msg - 1, "The game ended with an error (%lu). What it said is in\n%s", code, log_file);
+        msg[sizeof msg - 1] = 0;
+        MessageBoxA(NULL, msg, GAME_TITLE, MB_ICONERROR);
+    }
+    return (int)code;
 }
 
 typedef struct { uint32_t key; const char* imp; unsigned n; } prof_t;
@@ -731,9 +943,8 @@ static DWORD WINAPI prof_thread(LPVOID unused) {
     Sleep(g_prof_s * 1000);
     frames0 = g_frames;
     LONG peeks0 = g_peeks;
-    /* the mission's tick counter: in BEL it is [[0x0060F444] + 0x118]
-     * (sub_0044AEA0). Not found yet in COMAN_MP.EXE (TICK_OBJ 0: not shown). */
-#define TICK_OBJ 0u
+    /* the mission's tick counter: in Behind Enemy Lines [[0x0060F444] + 0x118]
+     * (sub_0044AEA0). Not found yet in the expansion (TICK_OBJ 0: not shown). */
     uint32_t gobj = TICK_OBJ ? MEM32(TICK_OBJ) : 0, ticks0 = gobj ? MEM32(gobj + 0x118) : 0;
     DWORD end = GetTickCount() + g_prof_n * 1000;
     while (GetTickCount() < end) {
@@ -798,9 +1009,15 @@ static int g_run;
 static DWORD WINAPI game_thread(LPVOID unused);
 
 int main(int argc, char** argv) {
-    const char* game = "game";
-    char rebased[MAX_PATH] = "work\\rebased";
-    int run = 0;
+    /* The program is <game>/build/<HOST_ID>.exe: by default its game and its
+     * lifted image are found from there, wherever it is started. */
+    static char game_dir[MAX_PATH], rebased[MAX_PATH];
+    const char* game = game_dir;
+    int run = argc == 1, headless = 0, clicked = argc == 1 && own_console();
+    GetModuleFileNameA(NULL, g_host_dir, MAX_PATH);
+    { char* s = strrchr(g_host_dir, '\\'); if (s) *s = 0; }
+    _snprintf(game_dir, sizeof game_dir - 1, "%s\\..\\game", g_host_dir);
+    _snprintf(rebased, sizeof rebased - 1, "%s\\..\\work\\rebased", g_host_dir);
     setvbuf(stderr, NULL, _IONBF, 0);
     setvbuf(stdout, NULL, _IONBF, 0);
     present_load_settings();   /* the ini beside the program; the command line wins */
@@ -815,16 +1032,31 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--bpp") && i + 1 < argc) g_bpp = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--game") && i + 1 < argc) game = argv[++i];
         else if (!strcmp(argv[i], "--cd") && i + 1 < argc) GetFullPathNameA(argv[++i], MAX_PATH, g_cd_dir, NULL);
+        else if (!strcmp(argv[i], "--saves") && i + 1 < argc) {
+            GetFullPathNameA(argv[++i], MAX_PATH, g_saves_dir, NULL);
+            CreateDirectoryA(g_saves_dir, NULL);
+        }
         else if (!strcmp(argv[i], "--rebased") && i + 1 < argc) strcpy_s(rebased, sizeof rebased, argv[++i]);
         else if (!strcmp(argv[i], "--watchdog") && i + 1 < argc) g_watchdog_s = strtoul(argv[++i], NULL, 0);
-        else if (!strcmp(argv[i], "--shot") && i + 2 < argc && g_shots < 8) {
+        else if (!strcmp(argv[i], "--shot") && i + 2 < argc && g_shots < 24) {
             g_shot_s[g_shots] = strtoul(argv[++i], NULL, 0);
             GetFullPathNameA(argv[++i], MAX_PATH, g_shot_file[g_shots++], NULL);
         }
-        else if (!strcmp(argv[i], "--key") && i + 2 < argc && g_keys < 16) {
-            g_key_s[g_keys] = strtoul(argv[++i], NULL, 0);
-            g_key_vk[g_keys++] = strtoul(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--key") && i + 2 < argc && g_event_n < 64) {
+            event_t e = { strtoul(argv[i + 1], NULL, 0), 'k', strtol(argv[i + 2], NULL, 0) };
+            g_events[g_event_n++] = e, i += 2;
         }
+        else if (!strcmp(argv[i], "--type") && i + 2 < argc && g_event_n < 64) {
+            event_t e = { strtoul(argv[i + 1], NULL, 0), 't', 0, 0, argv[i + 2] };
+            g_events[g_event_n++] = e, i += 2;
+        }
+        else if (!strcmp(argv[i], "--click") && i + 3 < argc && g_event_n < 64) {
+            event_t e = { strtoul(argv[i + 1], NULL, 0), 'c', atoi(argv[i + 2]), atoi(argv[i + 3]) };
+            g_events[g_event_n++] = e, i += 3;
+        }
+        else if (!strcmp(argv[i], "--control") && i + 1 < argc) GetFullPathNameA(argv[++i], MAX_PATH, g_control, NULL);
+        else if (!strcmp(argv[i], "--headless")) headless = g_headless = 1;
+        else if (!strcmp(argv[i], "--dry-run")) run = 0;
         else if (!strcmp(argv[i], "--profile") && i + 2 < argc) {
             g_prof_s = strtoul(argv[++i], NULL, 0);
             g_prof_n = strtoul(argv[++i], NULL, 0);
@@ -833,15 +1065,19 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--native-trace")) native32_trace_native = 1;
         else if (!strcmp(argv[i], "--callbacks")) native32_trace_callbacks = 1;
         else {
-            printf("usage: commandos_mp [--run] [--classic] [--bpp 8|16] [--game game] [--rebased work\\rebased]\n"
-                   "                 [--watchdog S] [--shot S FILE.bmp] [--native-trace] [--callbacks]\n");
+            printf("usage: " HOST_ID " [--run | --dry-run] [--classic] [--bpp 8|16] [--game DIR] [--rebased DIR] [--cd DIR] [--saves DIR]\n"
+                   "       [--watchdog S] [--shot S FILE.bmp] [--key S VK] [--type S TEXT] [--click S X Y] [--control FILE] [--headless]\n"
+                   "       [--profile S N] [--fps N] [--native-trace] [--callbacks]\n"
+                   "A double-click, or no option, plays the game in ..\\game.\n");
             recomp_trace_help();
             return argv[i][1] == 'h' || argv[i][2] == 'h' ? 0 : 1;
         }
     }
     GetFullPathNameA(game, MAX_PATH, g_game_dir, NULL);
-    GetModuleFileNameA(NULL, g_host_dir, MAX_PATH);
-    { char* s = strrchr(g_host_dir, '\\'); if (s) *s = 0; }
+    if (run) {
+        int code = starter(headless, clicked);
+        if (code >= 0) return code;
+    }
     _snprintf(g_guest_cmdline, sizeof g_guest_cmdline - 1, "\"%s\\%s\"", g_game_dir, EXE_NAME);
 
     if (run && g_bpp) {
@@ -865,6 +1101,7 @@ int main(int argc, char** argv) {
     }
     /* The lifted code runs on a thread with a large stack (the host links a
      * small /STACK, so that its main stack fits below 0x00400000). */
+    if (run) session_mute(headless);
     g_run_rebased = rebased;
     g_run = run;
     HANDLE t = CreateThread(NULL, GAME_STACK, game_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
@@ -891,7 +1128,7 @@ static DWORD WINAPI game_thread(LPVOID unused) {
     cd_setup();
     AddVectoredExceptionHandler(0, crash);
     SetUnhandledExceptionFilter(crash_unhandled);
-    printf("Commandos: Beyond the Call of Duty recomp host\n  lifted functions in dispatch: %u\n", recomp_dispatch_count);
+    printf(GAME_TITLE " recomp host\n  lifted functions in dispatch: %u\n", recomp_dispatch_count);
 
     /* mss32.dll (and the providers it loads) come from the game folder. */
     SetDllDirectoryA(g_game_dir);
@@ -912,7 +1149,8 @@ static DWORD WINAPI game_thread(LPVOID unused) {
     if (!SetCurrentDirectoryA(g_game_dir)) { fprintf(stderr, "cannot enter %s\n", g_game_dir); return 1; }
     if (g_watchdog_s) CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
     if (g_shots) CloseHandle(CreateThread(NULL, 0, shot_thread, NULL, 0, NULL));
-    if (g_keys) CloseHandle(CreateThread(NULL, 0, key_thread, NULL, 0, NULL));
+    if (g_control[0]) CloseHandle(CreateThread(NULL, 0, control_thread, NULL, 0, NULL));
+    if (g_event_n) CloseHandle(CreateThread(NULL, 0, event_thread, NULL, 0, NULL));
     if (g_prof_n) CloseHandle(CreateThread(NULL, 0, prof_thread, NULL, 0, NULL));
     printf("  entering 0x%08X\n\n", entry);
     native32_call_guest(entry, 0, NULL);

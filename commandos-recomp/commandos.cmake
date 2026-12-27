@@ -1,0 +1,66 @@
+# =============================================================================
+# The Windows and Mac programs of both games. bel/CMakeLists.txt and
+# btcod/CMakeLists.txt are the projects; each calls
+#
+#   commandos_game(<target> EXE <exe> TITLE <title> REG <1.0|1.0MP> [TICK <address>])
+#
+# after its lift is made (tools/games.py). build.ps1 (Windows) and build-mac.sh do
+# everything from the installers; by hand on Windows: build.cmd bel
+# =============================================================================
+set(PCRECOMP "${CMAKE_CURRENT_LIST_DIR}/../pcrecomp" CACHE PATH "pcrecomp checkout")
+set(COMMANDOS_DIR "${CMAKE_CURRENT_LIST_DIR}")
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+option(COMMANDOS_TRACE "record a ring buffer of lifted function entries" OFF)
+
+function(commandos_game target)
+  cmake_parse_arguments(G "" "EXE;TITLE;REG;TICK" "" ${ARGN})
+  if(NOT G_TICK)
+    set(G_TICK 0u)
+  endif()
+
+  if(NOT WIN32)
+    # macOS (Apple silicon or Intel) and Linux: the same lifted C on pcrecomp's
+    # win32hle, no Windows and no Wine. mac/port.c is the game's whole host
+    # (pcrecomp/docs/MACOS.md).
+    include(${PCRECOMP}/cmake/pcrecomp_hle.cmake)
+    pcrecomp_hle_executable(${target} SOURCES mac/port.c)
+    return()
+  endif()
+
+  if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+    message(FATAL_ERROR "the host must be 32-bit: use build.cmd (vcvarsall amd64_x86)")
+  endif()
+  if(NOT MSVC)
+    message(FATAL_ERROR "runtime/native32 is MSVC x86 inline assembly")
+  endif()
+  include(${PCRECOMP}/cmake/pcrecomp_gen.cmake)
+  add_executable(${target}
+    ${COMMANDOS_DIR}/src/runtime/host.c
+    ${PCRECOMP}/runtime/native32/native32.c
+    ${PCRECOMP}/runtime/recomp32/image_loader.c
+    ${PCRECOMP}/runtime/recomp32/recomp_trace.c)
+  include(${PCRECOMP}/cmake/pcrecomp_present.cmake)
+  pcrecomp_present(${target})       # the window: 4:3, F10, F11, the ini
+  pcrecomp_gen_sources(${target})
+  target_include_directories(${target} PRIVATE
+    src/recomp/gen ${PCRECOMP}/runtime ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
+  target_compile_definitions(${target} PRIVATE
+    RECOMP_RETADDR=0u _CRT_SECURE_NO_WARNINGS RECOMP_FLAT_MEMORY RECOMP_LOCAL_REGS
+    "EXE_NAME=\"${G_EXE}\"" "HOST_ID=\"${target}\"" "GAME_TITLE=\"${G_TITLE}\"" "REG_VERSION=\"${G_REG}\"" TICK_OBJ=${G_TICK})
+  # Linked high and not relocatable, so the guest's 0x00400000 is free.
+  # /NXCOMPAT is load-bearing: a native call into guest code faults, and that
+  # fault is the callback trampoline.
+  target_link_options(${target} PRIVATE /BASE:0x60000000 /FIXED:NO /DYNAMICBASE:NO
+                      /NXCOMPAT /LARGEADDRESSAWARE /STACK:0x40000 /MANIFESTUAC:NO /MAP)
+  set_source_files_properties(${COMMANDOS_DIR}/src/runtime/host.c PROPERTIES COMPILE_OPTIONS "/W3")
+  target_link_libraries(${target} PRIVATE user32 gdi32 kernel32 winmm advapi32 ole32 dxguid dbghelp)
+  if(COMMANDOS_TRACE)
+    target_compile_definitions(${target} PRIVATE RECOMP_TRACE=1)
+  endif()
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/work/game.rc)   # the game's own icon (tools/resources.py)
+    enable_language(RC)
+    target_sources(${target} PRIVATE work/game.rc)
+  endif()
+endfunction()

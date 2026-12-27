@@ -7,6 +7,21 @@ versions follow [SemVer](https://semver.org/).
 
 ### Added
 
+- `native32`: the twelve `_libm_sse2_*_precise` imports (MSVC 2012+'s SSE2 math: argument in
+  `xmm0`, the exponent in `xmm1` for pow, the result in `xmm0`, nothing on the stack) run inside
+  the lifted model, as `_CIpow` and friends already did (`x87crt.c`). The bridge passes only stack
+  arguments and lifted code keeps XMM in `g_xmm[]`, so natively they computed on whatever the
+  host's XMM registers held. Desperados' libvorbis took `pow(entries, 1/dim)` for its codebooks
+  from that, rejected every movie's sound as a bad header and crashed on the half-made decoder.
+- `tools/cpp/initterm.py`: finds the CRT's initializer tables (`_initterm`/`_initterm_e`) by the
+  code that calls them (`push end; push start; call`, or MSVC 8's inlined loop) and seeds their
+  functions for disasm32 (`--merge`). Desperados' 77 static constructors were never reached
+  otherwise; it also finds the four Commandos had to seed by hand.
+- `lift32_sse`: SSE4.1/SSSE3 packed-integer forms MSVC 2013 emits: `pmin`/`pmax` (sb, ub, sw, uw,
+  sd, ud), `pmulld`, `pmullw`/`pmulhw`/`pmulhuw`, `pabsb/w/d`, `packsswb`/`packuswb`/`packssdw`/
+  `packusdw` and `pmovsx`/`pmovzx` (all widths); a memory source reads only the bytes its lanes
+  use. Checked against the CPU (38 forms x 12 inputs) and in `difftest.py`.
+
 - `lift64_cpu`: `sqrtpd`, `roundss`/`roundsd` (SSE4.1: the imm8 mode, or MXCSR.RC with bit 2) and
   `tzcnt` (BMI1: the operand width for a zero source, CF/ZF as defined) are lifted instead of
   left as `RECOMP_TODO` (#243). Found in Project Zomboid's server DLLs (PZBullet64 has 181
@@ -934,6 +949,7 @@ From #9. Found bringing Nocturne (Terminal Reality, Watcom C/C++32) in game.
 
 ### Fixed
 
+- `difftest.py`: function mode builds on Windows (no `-lm` to link there).
 - native32: guest setjmp/longjmp imported from msvcrt. drive32 gives each call to
   `_setjmp3`/`_setjmp` (direct or through a `jmp [IAT]` thunk) a landing pad after it, and
   native32's shims save and restore the guest's registers and resume the body that owns the saved

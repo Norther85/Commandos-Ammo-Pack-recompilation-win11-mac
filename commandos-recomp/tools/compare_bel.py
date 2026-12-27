@@ -8,10 +8,8 @@ string and vtable pointers) replaced by a placeholder. A BCD function whose
 fingerprint also occurs in BEL is "shared" (the same source, moved by the
 linker); the rest are new or changed. Imports and strings are compared too.
 
-    py -3 tools/compare_bel.py [--bel ..\\..\\commandos1\\commandos-recomp]
-Needs work/coman_mp.exe.functions.json (tools/catalog.py) here and
-work/Comandos.exe.functions.json in the BEL project. Writes
-work/compare_bel.json (per-function result) and prints the summary that
+    py -3 tools/compare_bel.py
+Needs both games' catalogs (tools/catalog.py). Writes btcod/work/compare_bel.json (per-function result) and prints the summary that
 docs/bel-vs-bcd.md quotes.
 """
 import argparse
@@ -26,7 +24,7 @@ import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_32
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+PROJECT = os.path.dirname(HERE)
 HEX = re.compile(r'0x[0-9a-f]+')
 
 
@@ -71,15 +69,14 @@ class Image:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--bel', default=os.path.join(ROOT, '..', '..', 'commandos1', 'commandos-recomp'))
     ap.add_argument('--min-size', type=int, default=16, help='skip functions smaller than this (bytes)')
     ap.add_argument('--loose', action='store_true',
                     help='mnemonics only: also matches a function whose registers, offsets or constants changed')
     args = ap.parse_args()
-    work = os.path.join(ROOT, 'work')
+    work, bel_work = (os.path.join(PROJECT, g, 'work') for g in ('btcod', 'bel'))
     bcd = Image(os.path.join(work, 'rebased', 'coman_mp.exe'), os.path.join(work, 'coman_mp.exe.functions.json'))
-    bel = Image(os.path.join(args.bel, 'work', 'rebased', 'Comandos.exe'),
-                os.path.join(args.bel, 'work', 'Comandos.exe.functions.json'))
+    bel = Image(os.path.join(bel_work, 'rebased', 'Comandos.exe'),
+                os.path.join(bel_work, 'Comandos.exe.functions.json'))
     md = Cs(CS_ARCH_X86, CS_MODE_32)
     bcd.loose = bel.loose = args.loose
 

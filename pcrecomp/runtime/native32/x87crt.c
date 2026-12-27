@@ -106,3 +106,26 @@ void native32_shim_adj_fprem(void) { g_st[0] = fmod(g_st[0], g_st[1]); g_esp += 
 void native32_shim_adj_fprem1(void) { g_st[0] = remainder(g_st[0], g_st[1]); g_esp += 4; }
 void native32_shim_adj_fptan(void) { g_st[0] = tan(g_st[0]); X87_PUSH(1.0); g_esp += 4; }
 void native32_shim_adj_fpatan(void) { double x = X87_POP(); g_st[0] = atan2(g_st[0], x); g_esp += 4; }
+
+/* _libm_sse2_*_precise: MSVC 2012+'s SSE2 math, which /arch:SSE2 code calls
+ * for pow, sqrt, sin... with the argument in xmm0 (the exponent in xmm1 for
+ * pow) and the result in xmm0, nothing on the stack. The bridge passes only
+ * the stack and lifted code keeps its XMM registers in g_xmm[], so run
+ * natively these computed on whatever the host's XMM registers held:
+ * Desperados' libvorbis took pow(entries, 1/dim) for its codebooks from that
+ * and rejected every movie's sound as a bad header (then crashed on the
+ * half-made decoder). Run inside the lifted model instead. */
+#define SSE2_UNARY(name, fn) \
+    void native32_shim_sse2_##name(void) { g_xmm[0].f64[0] = fn(g_xmm[0].f64[0]); g_esp += 4; }
+SSE2_UNARY(sqrt, sqrt)
+SSE2_UNARY(sin, sin)
+SSE2_UNARY(cos, cos)
+SSE2_UNARY(tan, tan)
+SSE2_UNARY(log, log)
+SSE2_UNARY(log10, log10)
+SSE2_UNARY(exp, exp)
+SSE2_UNARY(atan, atan)
+SSE2_UNARY(asin, asin)
+SSE2_UNARY(acos, acos)
+void native32_shim_sse2_pow(void) { g_xmm[0].f64[0] = pow(g_xmm[0].f64[0], g_xmm[1].f64[0]); g_esp += 4; }
+void native32_shim_sse2_atan2(void) { g_xmm[0].f64[0] = atan2(g_xmm[0].f64[0], g_xmm[1].f64[0]); g_esp += 4; }
