@@ -15,7 +15,7 @@ from start to finish yet; [what works](#what-works) says what was checked.
 
 **To play:** [build and play on Windows](#build-and-play-on-windows), or
 [on a Mac](#build-and-play-on-a-mac). One script does the work.
-Then: [widescreen](#widescreen-windows) and [multiplayer](#multiplayer).
+Then: [widescreen](#widescreen) and [multiplayer](#multiplayer).
 
 | Behind Enemy Lines | Beyond the Call of Duty |
 |---|---|
@@ -32,8 +32,8 @@ Then: [widescreen](#widescreen-windows) and [multiplayer](#multiplayer).
 | Menus and missions | Yes, played into the first missions | Yes, the first mission played briefly by hand |
 | Videos | Yes, in the window | Yes, in the window |
 | Window and full screen | Yes | Yes |
-| Wide picture, 1280x720 and up to 1920x1080 (Windows) | New: first mission, briefly by hand | New: first mission, briefly by hand |
-| Network missions at 1280x720 or 1920x1080 (Windows) | New: two players on one PC, 1280x720 by hand, 1920x1080 by script | New: two players on one PC, 1280x720 by script |
+| Wide picture, 1280x720 and up to 1920x1080 | New: first mission, on Windows briefly by hand, on a Mac by script | New: first mission, on Windows briefly by hand, on a Mac by script |
+| Network missions at 1280x720 or 1920x1080 | New: two players on one computer. On a PC 1280x720 by hand, 1920x1080 by script; on a Mac both by script | New: two players on one computer, by script. On a PC 1280x720, on a Mac both |
 | Saving and loading | Yes | Yes |
 | Network game, Windows to Windows | Yes: two players in a mission, on one PC | Yes: two players in a mission, on one PC |
 | Mac build (Apple silicon) | Yes | Yes |
@@ -41,9 +41,9 @@ Then: [widescreen](#widescreen-windows) and [multiplayer](#multiplayer).
 | Network game, Windows with Mac | Yes, with the Windows program in CrossOver on the same Mac | Yes, with the Windows program in CrossOver on the same Mac |
 
 Menus, videos, windows and saves were checked on Windows. On a Mac both games start
-their first mission and have been played in network missions; saving there is not
-tested yet. No network game has been tried between two computers yet, and neither
-game has been played from start to finish. Findings and what is next are in
+their first mission and have been played in network missions; saving and loading there
+was checked by a script. No network game has been tried between two computers yet, and
+neither game has been played from start to finish. Findings and what is next are in
 [docs/plan.md](docs/plan.md).
 
 ## What you need
@@ -144,15 +144,15 @@ lists its options.
 In the menus the first click selects an entry and the second opens it; Enter opens the
 selected one. Esc skips a video.
 
-| Key | Effect |
-|---|---|
-| **F11** or **Alt+Enter** | Borderless full screen / window |
-| **F12** | Scaling: sharp or smooth |
-| **F10** | Window settings |
-| **F9** | Colour |
+| | Windows | Mac |
+|---|---|---|
+| Settings: scaling, colour, full screen, wide picture | **F10** | **Cmd+comma**, or **Picture** in the top bar |
+| Borderless full screen / window | **F11** or **Alt+Enter** | **F11** or **Option+Return** |
+| Scaling | **F12** | **F12** |
+| Colour | **F9** | **F9** |
+| Let go of the mouse | | **Ctrl+Cmd** |
 
-On a Mac: F11 or Option+Return, F12 (hold fn if your keyboard needs it), and Ctrl+Cmd
-to let go of the mouse.
+On a Mac hold **fn** for the F keys if your keyboard needs it.
 
 ### Saves
 
@@ -162,17 +162,17 @@ Saves and settings are where the original keeps them:
 are in `~/Library/Application Support/Commandos - Behind Enemy Lines` and
 `~/Library/Application Support/Commandos - Beyond the Call of Duty`.
 
-## Widescreen (Windows)
+## Widescreen
 
 The original goes up to 1024x768. Here 1280x720 takes the place of 1024x768 and shows more of
-the map. Not on a Mac yet.
+the map, on Windows and on a Mac.
 
 **Turn it on:** in the game open **Options / Video Options** and choose the last size in the
 list. It counts from the next mission or menu.
 
 **Another size:**
 
-1. Press **F10** and open **Wide picture, in place of 1024x768**.
+1. Press **F10**, on a Mac **Cmd+comma**, and open **Wide picture, in place of 1024x768**.
 2. Pick a size (below).
 3. Close the game and start it again.
 4. Choose the last size in **Options / Video Options**, if it is not chosen already.
@@ -185,7 +185,8 @@ list. It counts from the next mission or menu.
 
 Some maps are narrower than 1600 or 1920: what lies past their edge is black, and **+** on the
 number pad zooms in until the map fills the picture. Nothing in the game's folder is changed:
-the wider frame and menu background are made from your own files, beside the program.
+the wider frame and menu background are made from your own files, beside the program or, on a
+Mac, with the saves.
 
 This is for single player. In a multiplayer game the server sets the size (below).
 
@@ -199,18 +200,17 @@ computer; between two computers it is still to be tried.
 own, one for both, and it shows its address.
 
 - On a PC: **Commandos - network server** in the Start menu, or `commandos-server.exe` in
-  `commandos-recomp\bel\build` or `commandos-recomp\btcod\build`. It asks how big the
-  missions are, for every player:
-
-  | Number | Missions | |
-  |---|---|---|
-  | 1 | 640x480 | The original, and the default |
-  | 2 | 1280x720 | Widescreen |
-  | 3 | 1920x1080 | Widescreen, experimental |
-
+  `commandos-recomp\bel\build` or `commandos-recomp\btcod\build`.
 - On a Mac: `Commandos Server.command` in
-  `commandos-recomp/server/build-mac/Commandos Server/`. The folder can be moved. Missions
-  are 640x480.
+  `commandos-recomp/server/build-mac/Commandos Server/`. The folder can be moved.
+
+It asks how big the missions are, for every player:
+
+| Number | Missions | |
+|---|---|---|
+| 1 | 640x480 | The original, and the default |
+| 2 | 1280x720 | Widescreen |
+| 3 | 1920x1080 | Widescreen, experimental |
 
 Leave its window open: closing it ends the game for everybody.
 
@@ -221,11 +221,9 @@ macOS asks whether the game may use the local network, choose Allow.
 **3. Play.** The first to connect is the host and picks the mission. The players share out the
 commandos, every one of them has to be taken, and the host presses **Continue**.
 
-**If another computer cannot join:** let TCP ports 4321 and 4322 through the firewall of the
-server's computer, and on a PC 4323 too. Without 4323 that player's missions are 640x480.
-
-**With a Mac in the game** choose 640x480: a Mac does not follow the server's size yet, and
-players with different sizes in one mission have not been tested.
+**If another computer cannot join:** let TCP ports 4321, 4322 and 4323 through the firewall of
+the server's computer. Without 4323 that player's missions are 640x480 while the others have
+the bigger size. That worked the one time a script tried it.
 
 ![Two players in one mission, each on their own screen](docs/screenshots/network-game.png)
 
@@ -243,6 +241,9 @@ the right.
 | `--wide WxH`, `--wide off` | The wide picture for this start only |
 | `--dry-run` | Only check that the game loads and every import is found |
 | `--headless`, `--control FILE`, `--shot S FILE.bmp`, ... | For tests; `--help` lists them |
+
+On a Mac the program is in the app, `Contents/MacOS/commandos` or `commandos_mp`. It has
+`--wide` too, and `--help` lists the rest.
 
 If a game crashes on Windows, a report with the recompiled source line is beside the
 program. On a Mac the log is in the folder with the saves.

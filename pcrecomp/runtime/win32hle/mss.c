@@ -4,6 +4,8 @@
  * and its .wav streams, mixed here (Commandos: Behind Enemy Lines); Red Book
  * audio, the CD's music, played from the disc image (cdrom.c); and the RIB
  * provider lookup that hands out an ASI codec, here an MP3 decoder on ffmpeg.
+ * 3D samples (Jagged Alliance 2 binds to them) are the same voices with a
+ * place in the game's space.
  *
  * Civilization III's sound.dll streams its music this way: it finds the
  * provider for "ASI codec" / "Input file types" by the file's name, asks it
@@ -274,7 +276,10 @@ static void r_request_interface(void) {
  * a small zeroed guest block, so a game that looks inside one reads zeros
  * rather than faulting. HLE_MSSTRACE=1 logs the calls.
  */
+#include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -286,14 +291,17 @@ typedef struct { int tag, channels, rate, bits, align, spb; uint32_t data_off, d
 typedef struct {
     uint32_t h;                                          /* the guest's handle; 0: a free slot */
     int used, stream, status, volume, pan, loops, played;
+    int rate;                                            /* in Hz: the sound's own, until the game sets another */
     wavinfo w;
     int16_t *pcm;                                        /* the whole sound, or the stream's piece of it */
     uint32_t frames, cap;
     uint32_t loop_from, loop_to;                         /* a sample's loop block, in frames; to 0: its end */
     double pos;                                          /* in frames of pcm */
-    FILE *f;                                             /* a stream's file, where its .wav starts in it, */
+    int fd;                                              /* a stream's file (-1: none), where its .wav starts in it, */
     long base;                                           /* and where in its data it is */
-    uint32_t data_pos;
+    uint32_t data_pos, before;                           /* before: the frames of its earlier pieces */
+    int is3d;                                            /* a 3D sample: where it is in the game's space, how near */
+    float at[3], near_d, far_d;                          /* it is at full volume, and how far off silent */
     char name[64];
 } voice_t;
 
@@ -402,12 +410,14 @@ static int stream_fill(voice_t *v) {
     uint32_t left = v->w.data_len - v->data_pos;
     uint32_t bytes = v->w.tag == 1 ? PIECE * (uint32_t)v->w.align : (PIECE / (uint32_t)v->w.spb + 1) * (uint32_t)v->w.align;
     if (bytes > left) bytes = left;
-    if (!v->f || !bytes) return 0;
+    if (v->fd < 0 || !bytes) return 0;
     static uint8_t raw[(PIECE + 64) * 4 * 2];
     if (bytes > sizeof raw) bytes = sizeof raw - sizeof raw % (uint32_t)v->w.align;
-    if (fseek(v->f, v->base + (long)(v->w.data_off + v->data_pos), SEEK_SET) != 0) return 0;
-    size_t got = fread(raw, 1, bytes, v->f);
-    if (!got) return 0;
+    /* read by place: the file may be one the game reads too, through the same
+     * handle (an archive), and must not have its position moved under it */
+    ssize_t got = pread(v->fd, raw, bytes, (off_t)v->base + v->w.data_off + v->data_pos);
+    if (got <= 0) return 0;
+    v->before = v->data_pos ? v->before + v->frames : 0;
     uint32_t need = wav_frames_max(&v->w, (uint32_t)got) + 8;
     if (need > v->cap) v->cap = need, v->pcm = (int16_t *)realloc(v->pcm, (size_t)need * 2 * sizeof(int16_t));
     v->frames = wav_decode(&v->w, raw, (uint32_t)got, v->pcm);
@@ -415,13 +425,18 @@ static int stream_fill(voice_t *v) {
     return v->frames > 0;
 }
 
-/* A byte offset into a sample's data, as Miles counts, in the frames it was decoded to. */
-static uint32_t frame_at(const voice_t *v, uint32_t off) {
-    uint32_t align = (uint32_t)v->w.align, ch = (uint32_t)v->w.channels, n;
+/* A byte count of a .wav's data, as Miles counts, in frames. */
+static uint32_t frames_in(const wavinfo *w, uint32_t bytes) {
+    uint32_t align = (uint32_t)w->align, ch = (uint32_t)w->channels, n;
     if (!align) return 0;                                /* no sound in it yet */
-    n = off / align;
-    if (v->w.tag != 1)                                   /* IMA ADPCM: whole blocks, and a part of one */
-        n = n * (uint32_t)v->w.spb + (off % align > 4 * ch ? (off % align - 4 * ch) * 2 / ch : 0);
+    n = bytes / align;
+    if (w->tag != 1)                                     /* IMA ADPCM: whole blocks, and a part of one */
+        n = n * (uint32_t)w->spb + (bytes % align > 4 * ch ? (bytes % align - 4 * ch) * 2 / ch : 0);
+    return n;
+}
+/* A byte offset into a sample's data, in the frames it was decoded to. */
+static uint32_t frame_at(const voice_t *v, uint32_t off) {
+    uint32_t n = frames_in(&v->w, off);
     return n < v->frames ? n : v->frames;
 }
 /* Where this pass of a voice ends: at its loop block's end while it has to go round again. */
@@ -430,12 +445,31 @@ static uint32_t pass_end(const voice_t *v) {
     return again && v->loop_to && v->loop_to < v->frames ? v->loop_to : v->frames;
 }
 
+/* The 3D listener, as AIL_set_3D_position and _orientation put it: Miles'
+ * space is left-handed (DirectSound's), so its right is up x face. */
+static float g_lat[3], g_lface[3] = { 0, 0, 1 }, g_lup[3] = { 0, 1, 0 };
+/* A 3D sample's part of the volume: Miles' own provider's rolloff (full up to
+ * the near distance, near/d past it, nothing past the far one), and left and
+ * right from where it is to the listener's right. */
+static void gains_3d(const voice_t *v, float *gl, float *gr) {
+    float to[3] = { v->at[0] - g_lat[0], v->at[1] - g_lat[1], v->at[2] - g_lat[2] };
+    float r[3] = { g_lup[1] * g_lface[2] - g_lup[2] * g_lface[1], g_lup[2] * g_lface[0] - g_lup[0] * g_lface[2],
+                   g_lup[0] * g_lface[1] - g_lup[1] * g_lface[0] };
+    float rl = sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]), d = sqrtf(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+    float k = v->far_d > 0 && d > v->far_d ? 0 : v->near_d > 0 && d > v->near_d ? v->near_d / d : 1.0f;
+    float pan = d > 0.01f && rl > 1e-6f ? (to[0] * r[0] + to[1] * r[1] + to[2] * r[2]) / (d * rl) : 0;
+    pan = pan > 1 ? 1 : pan < -1 ? -1 : pan;
+    *gl *= k * (1.0f - 0.7f * (pan > 0 ? pan : 0));
+    *gr *= k * (1.0f + 0.7f * (pan < 0 ? pan : 0));
+}
+
 /* Mix one voice into acc (n stereo frames at MSS_RATE). */
 static void mix_voice(voice_t *v, float *acc, int n) {
-    double step = (double)v->w.rate / MSS_RATE;
+    double step = (double)v->rate / MSS_RATE;
     float g = (float)v->volume / 127.0f * (float)g_master / 127.0f;
     float gl = g * (v->pan <= 64 ? 1.0f : (127.0f - (float)v->pan) / 63.0f);
     float gr = g * (v->pan >= 64 ? 1.0f : (float)v->pan / 64.0f);
+    if (v->is3d) gains_3d(v, &gl, &gr);
     int ch = v->w.channels;
     uint32_t end = pass_end(v);
     for (int i = 0; i < n; i++) {
@@ -493,7 +527,7 @@ static voice_t *voice_new(int stream) {                  /* with g_mss held */
             uint32_t cap = v->cap;
             memset(v, 0, sizeof *v);
             v->h = h, v->pcm = pcm, v->cap = cap;
-            v->used = 1, v->stream = stream, v->volume = 127, v->pan = 64, v->loops = 1;
+            v->used = 1, v->stream = stream, v->volume = 127, v->pan = 64, v->loops = 1, v->fd = -1;
             MEM32(h + 4) = g_dig;
             set_status(v, SMP_DONE);
             return v;
@@ -501,7 +535,7 @@ static voice_t *voice_new(int stream) {                  /* with g_mss held */
     return NULL;
 }
 static void voice_free(voice_t *v) {                     /* with g_mss held */
-    if (v->f) fclose(v->f), v->f = NULL;
+    if (v->fd >= 0) close(v->fd), v->fd = -1;
     v->used = 0, v->frames = 0;
     set_status(v, SMP_FREE);
 }
@@ -535,6 +569,26 @@ static void d_waveOutOpen(void) {                        /* (&driver, &hwaveout,
     TRACE("AIL_waveOutOpen: digital driver %08X, %d Hz stereo%s\n", g_dig, MSS_RATE, g_out < 0 ? " (no sound device)" : "");
     RET(0, 4);
 }
+/* (driver): its samples and streams go with it. The mixer stays, silent, for
+ * the driver a game opens next (Jagged Alliance 2 tries DirectSound, then
+ * waveOut). */
+static void d_waveOutClose(void) {
+    pthread_mutex_lock(&g_mss);
+    for (int i = 0; i < MAX_VOICES; i++) if (g_voice[i].used) voice_free(&g_voice[i]);
+    pthread_mutex_unlock(&g_mss);
+    RETV(1);
+}
+/* (driver, &rate, &format, name), any of them NULL. The name is what Miles
+ * calls a DirectSound with a driver under it; without one it starts with
+ * "Emulated", which sends Jagged Alliance 2 to waveOut (sub_0046D840). */
+static void d_digital_configuration(void) {
+    if (A32(1)) MEM32(A32(1)) = MSS_RATE;
+    if (A32(2)) MEM32(A32(2)) = 3;                       /* DIG_F_STEREO_16 */
+    if (A32(3)) strcpy(ASTR(3), "DirectSound - MSS Mixer");
+    RETV(4);
+}
+/* What went wrong last: nothing a game shows its player, so an empty text. */
+static void d_last_error(void) { static uint32_t none; if (!none) none = hle_va(hle_alloc(4)); RET(none, 0); }
 static void d_set_DirectSound_HWND(void) { RETV(2); }
 static void d_set_preference(void) {                     /* (number, value): the previous value */
     uint32_t i = A32(0);
@@ -569,30 +623,52 @@ static void d_init_sample(void) {                        /* the defaults: stoppe
     pthread_mutex_unlock(&g_mss);
     RETV(1);
 }
-static void d_set_sample_file(void) {                    /* (sample, image, block): 1 if it can play it */
-    const uint8_t *img = (const uint8_t *)APTR(1);
+/* The sound of a .wav image in the game's memory into a sample: 1 if it can
+ * play it. size is the image's, 0 when the call does not say. */
+static int load_sample(const char *call, uint32_t h, const uint8_t *img, uint32_t size) {
     wavinfo w;
-    int ok = img && wav_parse(img, 4096, 0x7FFFFFFFu, &w);
+    int ok = img && wav_parse(img, size && size < 4096 ? size : 4096, size ? size : 0x7FFFFFFFu, &w);
     if (ok) {
         uint32_t room = wav_frames_max(&w, w.data_len) + 8;
         int16_t *pcm = (int16_t *)malloc((size_t)room * 2 * sizeof(int16_t));
         uint32_t frames = pcm ? wav_decode(&w, img + w.data_off, w.data_len, pcm) : 0;
         pthread_mutex_lock(&g_mss);
-        voice_t *v = voice_of(A32(0));
+        voice_t *v = voice_of(h);
         if (v && pcm) {
             free(v->pcm);
-            v->pcm = pcm, v->cap = room, v->frames = frames, v->w = w, v->pos = 0, v->loop_from = v->loop_to = 0;
+            v->pcm = pcm, v->cap = room, v->frames = frames, v->w = w, v->rate = w.rate, v->pos = 0, v->loop_from = v->loop_to = 0;
             set_status(v, SMP_DONE);
             pcm = NULL;
         } else ok = 0;
         pthread_mutex_unlock(&g_mss);
         free(pcm);
-        TRACE("AIL_set_sample_file(%08X): %d Hz, %d ch, %d bit, %u frames\n", A32(0), w.rate, w.channels, w.bits, frames);
+        TRACE("%s(%08X): %d Hz, %d ch, %d bit, %u frames\n", call, h, w.rate, w.channels, w.bits, frames);
     } else {
         static int said;
-        if (!said++) fprintf(stderr, "[mss] AIL_set_sample_file: not a .wav this Miles plays (PCM, IMA ADPCM)\n");
+        if (!said++) fprintf(stderr, "[mss] %s: not a .wav this Miles plays (PCM, IMA ADPCM)\n", call);
     }
-    RET((uint32_t)ok, 3);
+    return ok;
+}
+static void d_set_sample_file(void) {                    /* (sample, image, block) */
+    RET((uint32_t)load_sample("AIL_set_sample_file", A32(0), (const uint8_t *)APTR(1), 0), 3);
+}
+static void d_set_named_sample_file(void) {              /* (sample, the file's name or suffix, image, its size, block) */
+    RET((uint32_t)load_sample("AIL_set_named_sample_file", A32(0), (const uint8_t *)APTR(2), A32(3)), 5);
+}
+static void d_set_3D_sample_file(void) {                 /* (3D sample, image) */
+    RET((uint32_t)load_sample("AIL_set_3D_sample_file", A32(0), (const uint8_t *)APTR(1), 0), 2);
+}
+/* (image, &AILSOUNDINFO): format, data, its length, rate, bits, channels,
+ * samples, block size, the image. 0: not a .wav. */
+static void d_WAV_info(void) {
+    const uint8_t *img = (const uint8_t *)APTR(0);
+    uint32_t out = A32(1);
+    wavinfo w;
+    if (!img || !out || !wav_parse(img, 4096, 0x7FFFFFFFu, &w)) RET(0, 2);
+    const uint32_t info[9] = { (uint32_t)w.tag, A32(0) + w.data_off, w.data_len, (uint32_t)w.rate, (uint32_t)w.bits,
+                               (uint32_t)w.channels, frames_in(&w, w.data_len), (uint32_t)w.align, A32(0) };
+    for (uint32_t i = 0; i < 9; i++) MEM32(out + 4 * i) = info[i];
+    RET(1, 2);
 }
 static void d_set_sample_volume(void) { pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); if (v) v->volume = (int)A32(1) < 0 ? 0 : (int)A32(1) > 127 ? 127 : (int)A32(1); pthread_mutex_unlock(&g_mss); RETV(2); }
 static void d_set_sample_pan(void) { pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); if (v) v->pan = (int)A32(1) < 0 ? 0 : (int)A32(1) > 127 ? 127 : (int)A32(1); pthread_mutex_unlock(&g_mss); RETV(2); }
@@ -627,6 +703,42 @@ static void d_end_sample(void) {
     pthread_mutex_unlock(&g_mss);
     RETV(1);
 }
+static void d_stop_sample(void) {                        /* it can go on from there */
+    pthread_mutex_lock(&g_mss);
+    voice_t *v = voice_of(A32(0));
+    if (v && v->status == SMP_PLAYING) set_status(v, SMP_STOPPED);
+    pthread_mutex_unlock(&g_mss);
+    RETV(1);
+}
+/* What a voice, a sample's or a stream's, is set to. Its loop count is how
+ * many passes are left, this one too; 0 is for ever. */
+static uint32_t loops_left(const voice_t *v) { return !v->loops ? 0u : v->loops - v->played > 1 ? (uint32_t)(v->loops - v->played) : 1u; }
+#define VOICE_GET(fn, value, none) static void fn(void) { \
+    pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); uint32_t r = v ? (uint32_t)(value) : (none); pthread_mutex_unlock(&g_mss); RET(r, 1); }
+VOICE_GET(d_volume, v->volume, 0u)
+VOICE_GET(d_pan, v->pan, 64u)
+VOICE_GET(d_playback_rate, v->rate, 0u)
+VOICE_GET(d_loop_count, loops_left(v), 0u)
+static void d_set_playback_rate(void) {                  /* (voice, Hz) */
+    pthread_mutex_lock(&g_mss);
+    voice_t *v = voice_of(A32(0));
+    if (v && (int)A32(1) > 0) v->rate = (int)A32(1);
+    pthread_mutex_unlock(&g_mss);
+    RETV(2);
+}
+static void d_ms_position(void) {                        /* (voice, &its length, &how far it is), in ms; either NULL */
+    uint32_t total = 0, at = 0;
+    pthread_mutex_lock(&g_mss);
+    voice_t *v = voice_of(A32(0));
+    if (v && v->w.rate > 0) {
+        total = (uint32_t)((uint64_t)(v->stream ? frames_in(&v->w, v->w.data_len) : v->frames) * 1000 / (uint32_t)v->w.rate);
+        at = (uint32_t)(((double)v->before + v->pos) * 1000 / v->w.rate);
+    }
+    pthread_mutex_unlock(&g_mss);
+    if (A32(1)) MEM32(A32(1)) = total;
+    if (A32(2)) MEM32(A32(2)) = at < total ? at : total;
+    RETV(3);
+}
 static void d_sample_status(void) {
     pthread_mutex_lock(&g_mss);
     voice_t *v = voice_of(A32(0));
@@ -641,7 +753,7 @@ static void d_sample_status(void) {
 static void d_open_stream(void) {
     char host[1024];
     const char *name = ASTR(1);
-    FILE *f = NULL;
+    int f = -1;
     long base = 0;
     if (name && name[0] == '\\' && name[1] == '\\') {
         const char *d = name;
@@ -649,30 +761,28 @@ static void d_open_stream(void) {
         char *end;
         unsigned long h = strtoul(d, &end, 10);
         int fd = *d && !*end ? hle_file_fd((uint32_t)h) : -1;
-        int mine = fd >= 0 ? dup(fd) : -1;
-        if (mine >= 0) base = lseek(fd, 0, SEEK_CUR), f = fdopen(mine, "rb");
-        if (mine >= 0 && !f) close(mine);
-    } else if (name && hle_host_path(name, host, sizeof host)) f = fopen(host, "rb");
+        if (fd >= 0 && (f = dup(fd)) >= 0) base = lseek(fd, 0, SEEK_CUR);
+    } else if (name && hle_host_path(name, host, sizeof host)) f = open(host, O_RDONLY | O_CLOEXEC);
     uint8_t head[4096];
-    size_t n = f && fseek(f, base, SEEK_SET) == 0 ? fread(head, 1, sizeof head, f) : 0;
-    long total = 0;
-    if (f && fseek(f, 0, SEEK_END) == 0) total = ftell(f) - base;
+    ssize_t n = f >= 0 ? pread(f, head, sizeof head, base) : 0;
+    struct stat st;
+    long total = f >= 0 && fstat(f, &st) == 0 ? (long)st.st_size - base : 0;
     wavinfo w;
-    if (!f || total <= 0 || !wav_parse(head, (uint32_t)n, (uint32_t)total, &w)) {
-        fprintf(stderr, "[mss] AIL_open_stream(%s): %s\n", name ? name : "(null)", f ? "not a .wav this Miles plays" : "no such file");
-        if (f) fclose(f);
+    if (n <= 0 || total <= 0 || !wav_parse(head, (uint32_t)n, (uint32_t)total, &w)) {
+        fprintf(stderr, "[mss] AIL_open_stream(%s): %s\n", name ? name : "(null)", f >= 0 ? "not a .wav this Miles plays" : "no such file");
+        if (f >= 0) close(f);
         RET(0, 3);
     }
     pthread_mutex_lock(&g_mss);
     voice_t *v = voice_new(1);
     if (v) {
-        v->f = f, v->base = base, v->w = w;
+        v->fd = f, v->base = base, v->w = w, v->rate = w.rate;
         set_status(v, SMP_STOPPED);
         const char *base = strrchr(name, '\\');
         snprintf(v->name, sizeof v->name, "%s", base ? base + 1 : name);
     }
     pthread_mutex_unlock(&g_mss);
-    if (!v) { fclose(f); RET(0, 3); }
+    if (!v) { close(f); RET(0, 3); }
     TRACE("AIL_open_stream(%s) = %08X: %d Hz, %d ch, %d bit, %u bytes\n", name, v->h, w.rate, w.channels, w.bits, w.data_len);
     RET(v->h, 3);
 }
@@ -719,6 +829,79 @@ static void d_set_stream_volume(void) { pthread_mutex_lock(&g_mss); voice_t *v =
 static void d_set_stream_pan(void) { pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); if (v) v->pan = (int)A32(1) < 0 ? 0 : (int)A32(1) > 127 ? 127 : (int)A32(1); pthread_mutex_unlock(&g_mss); RETV(2); }
 static void d_stream_volume(void) { pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); uint32_t r = v ? (uint32_t)v->volume : 0; pthread_mutex_unlock(&g_mss); RET(r, 1); }
 static void d_stream_pan(void) { pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); uint32_t r = v ? (uint32_t)v->pan : 64; pthread_mutex_unlock(&g_mss); RET(r, 1); }
+
+/* A stream reads on by itself, in the mixer: no call has to fill it. */
+static void d_service_stream(void) { RET(0, 2); }        /* (stream, fill it up) */
+static void d_auto_service_stream(void) { RET(1, 2); }   /* (stream, on) */
+
+/* ---- 3D samples ----
+ * One provider, Miles' own that mixes in software. Its name is the one a game
+ * looks for; a 3D sample is a voice with a place (gains_3d). Doppler, sound
+ * cones and room effects are not made. */
+#define PROVIDER_3D 0x4D334401u
+static uint32_t g_listener;
+static void d3_enumerate_providers(void) {               /* (&last (0 at first), &provider, &name): 0 when there is no other */
+    static uint32_t name;
+    uint32_t last = A32(0);
+    if (!last || MEM32(last)) RET(0, 3);
+    if (!name) { char *s = (char *)hle_alloc(32); strcpy(s, "Miles Fast 2D Positional Audio"), name = hle_va(s); }
+    MEM32(last) = 1;
+    if (A32(1)) MEM32(A32(1)) = PROVIDER_3D;
+    if (A32(2)) MEM32(A32(2)) = name;
+    RET(1, 3);
+}
+static void d3_open_provider(void) { RET(A32(0) == PROVIDER_3D ? 0u : 1u, 1); }   /* 0: M3D_NOERR */
+static void d3_close_provider(void) { RETV(1); }
+static void d3_provider_attribute(void) {                /* (provider, name, &value) */
+    const char *name = ASTR(1);
+    uint32_t v = 0;
+    if (name && !strcmp(name, "EAX environment selection")) v = 0xFFFFFFFFu;   /* it has none */
+    else if (name && !strcmp(name, "Maximum supported samples")) v = 32;
+    if (A32(2)) MEM32(A32(2)) = v;
+    RETV(3);
+}
+static void d3_set_provider_preference(void) { RETV(3); }
+static void d3_open_listener(void) { if (!g_listener) g_listener = hle_va(hle_alloc(64)); RET(g_listener, 1); }
+static void d3_close_listener(void) { RETV(1); }
+static void d3_allocate_sample(void) {                   /* (provider) */
+    pthread_mutex_lock(&g_mss);
+    voice_t *v = voice_new(0);
+    if (v) v->is3d = 1, v->near_d = 1, v->far_d = 200;
+    pthread_mutex_unlock(&g_mss);
+    RET(v ? v->h : 0u, 1);
+}
+static void d3_active_samples(void) {                    /* (provider): how many play */
+    uint32_t n = 0;
+    pthread_mutex_lock(&g_mss);
+    for (int i = 0; i < MAX_VOICES; i++) n += g_voice[i].used && g_voice[i].is3d && g_voice[i].status == SMP_PLAYING;
+    pthread_mutex_unlock(&g_mss);
+    RET(n, 1);
+}
+static void floats_at(int arg, int n, float *out) { for (int i = 0; i < n; i++) { uint32_t raw = A32(arg + i); memcpy(out + i, &raw, 4); } }
+static void d3_set_position(void) {                      /* (the listener or a sample, x, y, z) */
+    pthread_mutex_lock(&g_mss);
+    voice_t *v = voice_of(A32(0));
+    if (g_listener && A32(0) == g_listener) floats_at(1, 3, g_lat);
+    else if (v) floats_at(1, 3, v->at);
+    pthread_mutex_unlock(&g_mss);
+    RETV(4);
+}
+static void d3_set_orientation(void) {                   /* (object, face x y z, up x y z): the listener's */
+    pthread_mutex_lock(&g_mss);
+    if (g_listener && A32(0) == g_listener) floats_at(1, 3, g_lface), floats_at(4, 3, g_lup);
+    pthread_mutex_unlock(&g_mss);
+    RETV(7);
+}
+static void d3_set_velocity(void) { RETV(4); }
+static void d3_set_distances(void) {                     /* (sample, far, near), taken whichever way round they come */
+    float d[2];
+    floats_at(1, 2, d);
+    pthread_mutex_lock(&g_mss);
+    voice_t *v = voice_of(A32(0));
+    if (v) v->far_d = d[0] > d[1] ? d[0] : d[1], v->near_d = d[0] > d[1] ? d[1] : d[0];
+    pthread_mutex_unlock(&g_mss);
+    RETV(3);
+}
 
 /* ---- Red Book audio: the CD's music (cdrom.c plays it from the image) ----
  * Positions are ms, a track's start and end from AIL_redbook_track_info. */
@@ -769,6 +952,28 @@ const win32hle_shim win32hle_mss[] = {
     { "_AIL_stream_status@4", d_stream_status }, { "_AIL_set_stream_loop_count@8", d_set_stream_loop_count },
     { "_AIL_set_stream_volume@8", d_set_stream_volume }, { "_AIL_stream_volume@4", d_stream_volume },
     { "_AIL_set_stream_pan@8", d_set_stream_pan }, { "_AIL_stream_pan@4", d_stream_pan },
+    { "_AIL_waveOutClose@4", d_waveOutClose }, { "_AIL_digital_configuration@16", d_digital_configuration },
+    { "_AIL_last_error@0", d_last_error }, { "_AIL_WAV_info@8", d_WAV_info },
+    { "_AIL_set_named_sample_file@20", d_set_named_sample_file }, { "_AIL_stop_sample@4", d_stop_sample },
+    { "_AIL_sample_volume@4", d_volume }, { "_AIL_sample_pan@4", d_pan },
+    { "_AIL_sample_loop_count@4", d_loop_count }, { "_AIL_stream_loop_count@4", d_loop_count },
+    { "_AIL_sample_playback_rate@4", d_playback_rate }, { "_AIL_stream_playback_rate@4", d_playback_rate },
+    { "_AIL_set_sample_playback_rate@8", d_set_playback_rate }, { "_AIL_set_stream_playback_rate@8", d_set_playback_rate },
+    { "_AIL_sample_ms_position@12", d_ms_position }, { "_AIL_stream_ms_position@12", d_ms_position },
+    { "_AIL_service_stream@8", d_service_stream }, { "_AIL_auto_service_stream@8", d_auto_service_stream },
+    { "_AIL_enumerate_3D_providers@12", d3_enumerate_providers },
+    { "_AIL_open_3D_provider@4", d3_open_provider }, { "_AIL_close_3D_provider@4", d3_close_provider },
+    { "_AIL_3D_provider_attribute@12", d3_provider_attribute }, { "_AIL_set_3D_provider_preference@12", d3_set_provider_preference },
+    { "_AIL_open_3D_listener@4", d3_open_listener }, { "_AIL_close_3D_listener@4", d3_close_listener },
+    { "_AIL_allocate_3D_sample_handle@4", d3_allocate_sample }, { "_AIL_release_3D_sample_handle@4", d_release_sample_handle },
+    { "_AIL_active_3D_sample_count@4", d3_active_samples }, { "_AIL_set_3D_sample_file@8", d_set_3D_sample_file },
+    { "_AIL_start_3D_sample@4", d_start_sample }, { "_AIL_stop_3D_sample@4", d_stop_sample },
+    { "_AIL_3D_sample_status@4", d_sample_status },
+    { "_AIL_3D_sample_volume@4", d_volume }, { "_AIL_set_3D_sample_volume@8", d_set_sample_volume },
+    { "_AIL_3D_sample_loop_count@4", d_loop_count }, { "_AIL_set_3D_sample_loop_count@8", d_set_sample_loop_count },
+    { "_AIL_3D_sample_playback_rate@4", d_playback_rate }, { "_AIL_set_3D_sample_playback_rate@8", d_set_playback_rate },
+    { "_AIL_set_3D_position@16", d3_set_position }, { "_AIL_set_3D_orientation@28", d3_set_orientation },
+    { "_AIL_set_3D_velocity_vector@16", d3_set_velocity }, { "_AIL_set_3D_sample_distances@12", d3_set_distances },
     { "_AIL_redbook_open@4", rb_open }, { "_AIL_redbook_close@4", rb_close },
     { "_AIL_redbook_tracks@4", rb_tracks }, { "_AIL_redbook_track_info@16", rb_track_info },
     { "_AIL_redbook_play@12", rb_play }, { "_AIL_redbook_stop@4", rb_stop },

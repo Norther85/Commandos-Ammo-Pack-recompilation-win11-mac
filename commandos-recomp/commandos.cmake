@@ -5,6 +5,8 @@
 #   commandos_game(<target> EXE <exe> TITLE <title> REG <1.0|1.0MP> [TICK <address>]
 #                  ARCHIVE <file> WIDE <eleven values, src/runtime/wide.c>)
 #
+# (the Mac's network server, server/CMakeLists.txt, has no picture and gives neither)
+#
 # after its lift is made (tools/games.py). build.ps1 (Windows) and build-mac.sh do
 # everything from the installers; by hand on Windows: build.cmd bel
 # =============================================================================
@@ -14,6 +16,13 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 option(COMMANDOS_TRACE "record a ring buffer of lifted function entries" OFF)
+if(NOT WIN32)
+  # Optimised: a game compiles for two minutes instead of one, and takes 6% of a
+  # core in a mission at 1280x720 instead of 52 to 79%; at 1920x1080 12% instead of a
+  # whole one (docs/plan.md). build-mac.sh --quick turns it off.
+  option(PCRECOMP_GEN_OPT "optimise the generated C" ON)
+  include(${PCRECOMP}/cmake/pcrecomp_hle.cmake)   # not in the function: it enables a language
+endif()
 
 function(commandos_game target)
   cmake_parse_arguments(G "" "EXE;TITLE;REG;TICK;ARCHIVE;WIDE" "" ${ARGN})
@@ -21,26 +30,34 @@ function(commandos_game target)
     set(G_TICK 0u)
   endif()
 
-  string(REPLACE "," ";" G_WIDE "${G_WIDE}")
-  list(GET G_WIDE 0 mode)
-  list(GET G_WIDE 1 open)
-  list(GET G_WIDE 2 view)
-  list(GET G_WIDE 3 name)
-  list(GET G_WIDE 4 flags)
-  list(GET G_WIDE 5 bit)
-  list(GET G_WIDE 6 step)
-  list(GET G_WIDE 7 state)
-  list(GET G_WIDE 8 lobby)
-  list(GET G_WIDE 9 net)
-  list(GET G_WIDE 10 go)
-  set(wide WIDE_MODE=${mode} WIDE_OPEN=${open} WIDE_VIEW=${view} WIDE_NAME=${name} WIDE_NAME_FLAGS=${flags} WIDE_NAME_BIT=${bit} WIDE_STEP=${step} WIDE_STATE=${state} WIDE_LOBBY=${lobby} WIDE_NET=${net} WIDE_GO=${go})
+  set(wide)
+  if(G_WIDE)
+    string(REPLACE "," ";" G_WIDE "${G_WIDE}")
+    list(GET G_WIDE 0 mode)
+    list(GET G_WIDE 1 open)
+    list(GET G_WIDE 2 view)
+    list(GET G_WIDE 3 name)
+    list(GET G_WIDE 4 flags)
+    list(GET G_WIDE 5 bit)
+    list(GET G_WIDE 6 step)
+    list(GET G_WIDE 7 state)
+    list(GET G_WIDE 8 lobby)
+    list(GET G_WIDE 9 net)
+    list(GET G_WIDE 10 go)
+    set(wide WIDE_MODE=${mode} WIDE_OPEN=${open} WIDE_VIEW=${view} WIDE_NAME=${name} WIDE_NAME_FLAGS=${flags} WIDE_NAME_BIT=${bit} WIDE_STEP=${step} WIDE_STATE=${state} WIDE_LOBBY=${lobby} WIDE_NET=${net} WIDE_GO=${go})
+  endif()
 
   if(NOT WIN32)
     # macOS (Apple silicon or Intel) and Linux: the same lifted C on pcrecomp's
     # win32hle, no Windows and no Wine. mac/port.c is the game's whole host
     # (pcrecomp/docs/MACOS.md).
-    include(${PCRECOMP}/cmake/pcrecomp_hle.cmake)
-    pcrecomp_hle_executable(${target} SOURCES mac/port.c ${COMMANDOS_DIR}/src/runtime/wide.c DEFINES ${wide})
+    set(sources mac/port.c)
+    if(wide)
+      list(APPEND sources ${COMMANDOS_DIR}/src/runtime/wide.c ${COMMANDOS_DIR}/src/runtime/mac.c)
+      list(APPEND wide "ARCHIVE=\"${G_ARCHIVE}\"")
+    endif()
+    pcrecomp_hle_executable(${target} SOURCES ${sources} DEFINES ${wide})
+    target_include_directories(${target} PRIVATE ${COMMANDOS_DIR}/src/runtime)
     return()
   endif()
 

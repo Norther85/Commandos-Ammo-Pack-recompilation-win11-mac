@@ -23,7 +23,9 @@ two of them.
   the menu into the first mission of both games. Both apps were started as well: BEL's to
   its first mission, BCD's to its menus. From nothing, a fresh clone and the two installers
   on a network drive, it took 20 minutes with those test runs, and 2.9 GB besides the
-  installers' 0.7 GB.
+  installers' 0.7 GB. With the C optimised (since that evening, "The wide picture on a Mac")
+  both games and the server took 19 minutes with other tests beside it: the games unpacked before,
+  everything on the network drive.
 - **Network games with Macs: work,** so far on one Mac. "Windows" here is the PC's own
   `commandos.exe` and `commandos_mp.exe`, run in CrossOver 26.2 on that Mac. Who saw it
   (2026-12-27):
@@ -35,6 +37,8 @@ two of them.
   | BEL, Windows with Mac | a script: an order shown on both screens | the user |
   | BCD, Windows with Mac | the user, by hand | the user, by hand |
 
+  All of these at 640x480. At 1280x720 and 1920x1080 a script has seen Macs together, and the
+  Windows programs with Macs ("Network missions at a wide size").
   In the script's own run of BEL on the original server both screens showed the same lobby
   and mission, but 7 s after the order the Windows player's commando had not set off; on the
   Mac's server it had. Seen once and not looked into.
@@ -52,13 +56,16 @@ two of them.
 
 ## Next
 
-0. The Mac: [mac-todo.md](mac-todo.md), what this day's Windows work means for it (the wide
-   picture, the size of network missions, full screen at the start).
+0. On the PC: build both games again. The Mac's wide picture changed three files the PC shares:
+   `src/runtime/wide.c`, `commandos.cmake` and the toolkit's `cmake/pcrecomp_gen.cmake`. They are
+   meant to do there what they did before, but no Windows build has been made with them.
 1. A PC and a Mac in one game, with the server on either. The PC's firewall has to let
-   in TCP 4321 and 4322, and 4323.
-2. On a Mac, by hand: save and load, and the sound effects in a BCD mission (it starts
-   every one through `_AIL_start_sample_at@8`, new in `mss.c`).
+   in TCP 4321, 4322 and 4323.
+2. On a Mac, by hand: the wide picture and its menu, save and load, and the sound effects in a
+   BCD mission (it starts every one through `_AIL_start_sample_at@8`, new in `mss.c`).
 3. BCD by hand: a mission start to finish, and a save loaded after a restart.
+
+What is still open for the Mac is in [mac-todo.md](mac-todo.md).
 
 Not checked: two computers (so far one, over its own address), more than two players,
 `--classic`, CD music.
@@ -85,7 +92,8 @@ for it). They also look for `MPLAYER.DLL`, the closed Mplayer internet service.
 
 `COMMANDOS_GAME=server` lifts `mpserver.exe` (577 functions, 0 lift errors) and
 `server/mac/port.c` hosts it as a console program. `build-mac.sh` puts it in
-`Commandos Server/`, with a file to double-click. How it works:
+`Commandos Server/`, with a file to double-click, which asks how big the missions are
+("Network missions at a wide size", below). How it works:
 
 - `0x00401020` is main. `0x00405940` starts three threads with `_beginthread` (`0x004076F0`):
   joining (`0x00406820`: `accept` in `0x00402D10`, a player added in `0x00406620`), messages
@@ -117,7 +125,7 @@ own (`UAC_InputIndicatorOverlayWnd`, visible, 0x0) into the program, `find_game_
 it for the game's, and all test input went there. It now skips empty windows; tests can click
 through the menus and start a mission.
 
-## Wide picture (2026-12-27, Windows)
+## Wide picture (2026-12-27)
 
 `src/runtime/wide.c`, for both games. The idea is that of the resolution fix from
 modelrail.otenko.com (its program was not run, nothing of it is used): the fourth size,
@@ -162,10 +170,48 @@ own and swaps it in whole (`make_file`, `wide.c`). `players.py --wide 1280x720,o
 The user then played it by hand, the two side by side: works, no fault in the logs. The game asks
 for 640x480 for the lobby, and the mission stays at it (changed since, below).
 Not checked: other missions, a network game of BCD, and the F10 item
-itself. On a Mac the option is off: `wide.c` there only passes the calls on, and has not been
-built.
+itself.
 
-### Network missions at a wide size (2026-12-27, Windows)
+### The wide picture on a Mac (2026-12-27)
+
+The same `wide.c`. What the two systems do differently is in one block at its top: on `win32hle`
+the game has a memory and drives of its own, so a text for the game is copied there
+(`text_for_game`) and a path is said in its terms (`path_for_game`). On Windows the same calls are
+made as before.
+
+- **The two files** go to `wide/` in the folder with the saves: the app is signed. They are byte for
+  byte what Windows made, in both games at 1280x720, 1360x768, 1600x900 and 1920x1080 (all but BEL
+  at 1600x900, which was never made on Windows).
+- **`src/runtime/mac.c`** is the rest, for both games: the sizes and the default of `host.c`,
+  `--wide`, and what was chosen (`wide=` in `commandos.window`, `commandos_mp.window`).
+- **The settings menu** opens with Cmd+comma, and is in the top bar as Picture: on a Mac F10 is a
+  key of the system. It is the toolkit's (scaling, color, full screen); a port adds its own lines.
+- **The C is optimised now, on a Mac only** (`PCRECOMP_GEN_OPT`, `commandos.cmake`). It was not, and
+  a wide mission was too much for it. Of one core, in the first mission, with no window, both games:
+
+  | | not optimised | optimised |
+  |---|---|---|
+  | 1024x768 (off) | 35 to 42% | 5% |
+  | 1280x720 | 52 to 79% | 6% |
+  | 1920x1080 | 99 to 100%, it falls behind | 12% |
+
+  It takes twice as long to compile: on a local disk BEL 135 s for 61, BCD 118 s for 48.
+  `build-mac.sh --quick` leaves it out.
+
+Checked by script with no window, in the first mission of both games at 1280x720 and 1920x1080: the
+menu's background, both bars to their ends, the four corners of the map and the zoom, saving and
+loading. Also every size of the Video menu and back, and off, which is as before. A save the user made
+at 1024x768 (BEL, a copy of it) opens at 1280x720 in the same place. In a window, silent, both
+games: the settings menu by its keys and from the top bar, the size kept for the next start, and a
+start in full screen, which fills the 3440x1440 screen at once.
+
+- After such a start F11 left a window as big as the desktop: a window made full screen takes the
+  screen's size for its own. `screen.c` now gives it 1280x960.
+- 512x384, in BEL's Video menu, gives 640x480: `win32hle/ddraw.c` does not list it. Older than this,
+  and not compared with Windows.
+- Not checked: anything by hand, and other missions.
+
+### Network missions at a wide size (2026-12-27)
 
 The user's idea: the server says the size, and everybody has the same. A network mission is a
 state of its own in the game's state machine, and nothing sets a size on the way there: it stays
@@ -189,8 +235,33 @@ menu's size (BEL `0x0059B980`, state 3; wrapped first, never reached in a networ
   and no fault: BEL 1920x1080 through the server, 1280x720 with the size given by hand, and the
   plain `mpserver.exe` (640x480); BCD 1280x720 through the server.
 - Then the user by hand, BEL, two windows on a 1280x720 server: works, no fault in the logs.
-- Not checked: the end of a mission, two computers, more than two players, BCD at 1920x1080. Not on a Mac: its host does
-  not ask, so a Mac player has 640x480 on any server; whether sizes mix in one mission is not tried.
+- Not checked: the end of a mission, two computers, more than two players, BCD at 1920x1080 on
+  Windows.
+
+**On a Mac:**
+
+- **The server** (`server/mac/port.c`) has `--size 640x480|1280x720|1920x1080` and a thread that
+  answers on 4323. `Commandos Server.command` asks 1, 2 or 3, as on Windows. If one of the three
+  ports is taken it ends with 255 and says so.
+- **The game** asks (`ask_size`, `mac.c`) when its `connect` to 4321 has worked or is under way
+  (`hle_ws_connect_hook`, `wsock32.c`), and not before it as on Windows: at the first connection
+  macOS asks the player about the local network and holds it up, and that second would be over
+  before the answer. The game's other threads go on meanwhile.
+- By script, no window, two copies on one Mac, one with the wide picture and one without: the lobby,
+  mission 1, Esc and back, an order to a commando, and the same on both screens. Done for
+  both games at 640x480, 1280x720 and 1920x1080: the two screens differ in 0.02 to 0.9% of their
+  points (who walks, the water). On a server that says no size both have 640x480.
+- **The PC's programs with Macs,** by script, no window: the PC's own `.exe` files of 2026-12-27,
+  20:16 and 20:20, in CrossOver 26.2 on the same Mac. BEL at 1280x720 and BCD at 1920x1080, a Mac
+  hosting and the PC's program joining, on the Mac's server (BCD's was started with `Commandos
+  Server.command` and a 3); BEL at 1280x720, two Macs on the PC's `commandos-server.exe`. All in
+  step, through Esc and back.
+- **Sizes mix in one mission** (BEL, by script): one player was kept from 4323, as a firewall would,
+  and had 640x480 beside the other's 1280x720. The same place on both screens (0.17% of what both
+  see differs), and 13 s later the patrol was still in the same place on both. Not looked at for
+  longer.
+- `players.py --net 1280x720 --wide 1280x720,off` starts such a pair on a Mac too.
+- Not checked: by hand, two real computers, more than two players, the end of a mission.
 
 ### Full screen at the start, BEL (fixed 2026-12-27)
 
@@ -234,6 +305,29 @@ also has to go back to the other projects, and so do these, made on the Mac on 2
   click, type and take pictures in a running game; and the bare program, double-clicked,
   opens the app beside it (the user did that, and it only said that the game was not there).
 - `tools/macport/macport.py`: an app with network play says why it asks for the local network.
+
+Made that evening, for the wide picture:
+
+- `win32hle/apphost.*`: a port can add its own lines to the settings menu and the top bar
+  (`.menu`, `.menu_n`, `.menu_chosen`), and keep and say what was chosen (`apphost_set`,
+  `apphost_setting`, `apphost_note`).
+- `win32hle/wsock32.c`: `hle_ws_connect_hook`, called when a `connect` has worked or is under way.
+- `win32hle/screen.c`: the window has a size of its own after a start in full screen.
+
+Taken over that evening from Jagged Alliance 2's copy, which was ahead of this one:
+
+- The settings menu itself (`menubar.m`, `apphost.c`, `screen.c`), `--look`, the fsr scaling
+  (`screen_fsr.m`, Metal), and `rclick`, `shown`, `press` and `bar` in a `--control` file.
+- cmake: the optimised build of the generated C, with one job for every 4 GB of memory.
+- `mss.c`: 42 more Miles calls (3D samples, waveOut, named files); streams read with `pread`.
+  `smack.c`: Smacker movies on ffmpeg. Neither game here uses them.
+- `user32.c`: `WH_MOUSE` and `WH_KEYBOARD` hooks, `ClipCursor`, `FindWindowExA`, `mouse_event`.
+  `kernel32.c`: `VirtualLock`, `VirtualUnlock`.
+- `kernel32_ext.c`, `hle_path.c`: `OPEN_ALWAYS` opens a file that is there, and a file that is not
+  there is answered from the folder's list, read again when it is older than 2 s.
+
+The toolkit's 18 self-tests pass with all of it. The first three have to go back to Jagged
+Alliance 2, and the rest to the other projects.
 
 `run_lift.py` is this project's own, but the idea is for all: it now replaces only the C files
 that differ, so a Mac and a PC can share one folder without each lift recompiling everything

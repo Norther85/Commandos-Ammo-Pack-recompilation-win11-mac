@@ -32,7 +32,7 @@
   "help": [
     "Playing the single player missions of either game from start to finish",
     "Network games between two or more computers, Windows and Mac",
-    "The wide picture in later missions (Windows)"
+    "The wide picture in later missions"
   ],
-  "notes": "Ready for testing, single player and multiplayer. Commandos: Behind Enemy Lines and Beyond the Call of Duty in one project. Both recompile to C with 0 lift errors and build on Windows and on Macs with Apple silicon. Behind Enemy Lines is played into the first missions. Two-player network games work in both, so far with both players on one computer: Windows with Windows, Mac with Mac, and the Windows program (in CrossOver) with the Mac one. The games' network server is built for the Mac too. On Windows both have a wide picture (1280x720, larger ones experimental), in network missions too. Neither game is played from start to finish."
+  "notes": "Ready for testing, single player and multiplayer. Commandos: Behind Enemy Lines and Beyond the Call of Duty in one project. Both recompile to C with 0 lift errors and build on Windows and on Macs with Apple silicon. Behind Enemy Lines is played into the first missions. Two-player network games work in both, so far with both players on one computer: Windows with Windows, Mac with Mac, and the Windows program (in CrossOver) with the Mac one. The games' network server is built for the Mac too. Both have a wide picture (1280x720, larger ones experimental), in network missions too; on a Mac it is new and so far checked by script only. Neither game is played from start to finish."
 }

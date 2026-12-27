@@ -356,6 +356,7 @@ extern const win32hle_shim win32hle_winmm[];
 extern const win32hle_shim win32hle_lz32[];          /* LZOpenFileA & co: SZDD expanded in memory (lz32.c) */
 extern const win32hle_shim win32hle_wsock32[];        /* by name and by ordinal */
 extern void (*hle_ws_broadcast_hook)(int fd, const void *buf, uint32_t len, unsigned port);   /* after a guest's broadcast sendto */
+extern void (*hle_ws_connect_hook)(uint32_t ip, unsigned port);   /* after a guest's connect that worked or is under way: ip in network order */
 void hle_ws_poll(void);                                /* the pump: WSAAsyncSelect notifications */
 extern const win32hle_shim win32hle_ole32[];          /* OLE32 + OLEAUT32 */
 extern const win32hle_shim win32hle_storage[];        /* structured storage: compound files */
@@ -390,6 +391,7 @@ void hle_audio_stream_close(int id);
 int  hle_file_fd(uint32_t handle);                    /* a file HANDLE's descriptor, or -1 */
 extern const win32hle_shim win32hle_mss[];            /* Miles: file helpers, an MP3 ASI codec on ffmpeg (mss.c) */
 extern const win32hle_shim win32hle_bink[];           /* binkw32 on ffmpeg (bink.c; stubs without HLE_WITH_FFMPEG) */
+extern const win32hle_shim win32hle_smack[];          /* smackw32 on ffmpeg (smack.c; no movie opens without it) */
 extern int hle_bink_version;                          /* the binkw32.dll the game was built for: 0 any 1.x, 8 for 0.8 (1999) */
 /* The SDL2 display and input for a DirectDraw game (screen.c): installs
  * itself as the pump hook. headless: no window (a script drives input). */
@@ -413,7 +415,7 @@ extern int (*hle_screen_compose_hook)(const uint8_t *px16, int pitch, int w, int
  * get the 2x sub-rect changed since last call. Returns 1 if HD is live. */
 extern int (*hle_screen_overlay_hook)(const uint8_t *px16, int pitch, int w, int h,
                                       uint32_t *ov, int *dx, int *dy, int *dw, int *dh);
-int  hle_screen_scale(const char *name);   /* sharp, smooth, crt, nearest, integer: 0 if unknown */
+int  hle_screen_scale(const char *name);   /* sharp, smooth, crt, nearest, integer, on a Mac fsr: 0 if unknown */
 void hle_screen_bars(int blur);            /* the bars beside the picture: a blur of it, or black */
 void hle_screen_vivid(int on);             /* more color and contrast, the Windows presenter's F9; the host has the key */
 int  hle_screen_is_vivid(void);
@@ -421,12 +423,15 @@ uint32_t hle_screen_vivid_pixel(uint32_t xrgb);
 extern void (*hle_screen_settings_hook)(const char *scale, int bars, int fullscreen);   /* F11/F12 changed them */
 void hle_screen_fullscreen(int on);        /* as F11 does, the settings hook told */
 void hle_screen_confine(int on);           /* hold the mouse in the picture while focused (default on) */
+void hle_screen_let_go(void);              /* let go of it until a click in the window, as Ctrl+Cmd does */
+void hle_screen_shown(const char *file);    /* the next picture as the window shows it, scaled and all, to a .bmp (a test's) */
 const char *hle_screen_settings(int *bars, int *fullscreen);   /* the scaling now; bars and fullscreen if asked */
 /* A popup menu over the picture, the kind the Windows presenter opens on F10:
  * at the mouse, a submenu beside its item, the arrow keys, Enter and a click
  * to choose, Esc or a click outside to close. The game has no input while it
  * is open. The items are the caller's and must outlive the menu; chosen(id)
- * runs on the game's thread, after the menu has closed. No-op headless. */
+ * runs on the game's thread, after the menu has closed. No items close the one
+ * that is open. No-op headless. */
 typedef struct hle_menu_item {
     const char *label;                     /* NULL: a separator */
     const char *hint;                      /* right-aligned (its key: "F12"), or NULL */
@@ -437,6 +442,16 @@ typedef struct hle_menu_item {
 } hle_menu_item_t;
 void hle_screen_menu(const hle_menu_item_t *items, int n, void (*chosen)(int id));
 int  hle_screen_menu_open(void);
+#ifdef __APPLE__
+/* The same items as a menu in the Mac's top bar (menubar.m), beside the
+ * program's own, whose Settings... (Cmd+comma) chooses the id `settings`.
+ * checks() sets the items' marks before they are seen; what was chosen waits
+ * for hle_menubar_picked (0: nothing), which the host asks at its poll. */
+void hle_menubar(const char *title, const hle_menu_item_t *items, int n, int settings, void (*checks)(void));
+int  hle_menubar_picked(void);
+void hle_menubar_press(const char *keys);  /* a test's: "F12", "Cmd+," as the keyboard sends it */
+void hle_menubar_click(const char *path);  /* a test's: "Picture/Scaling/CRT" */
+#endif
 int  hle_screen_desktop(int *w, int *h);  /* the display's size (logical on a Mac); 0 headless */
 /* The display modes DirectDraw offers (ddraw.c), smallest first, with a
  * display of dw x dh among them (0 x 0: none); returns how many. */

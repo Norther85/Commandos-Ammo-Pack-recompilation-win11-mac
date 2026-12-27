@@ -251,6 +251,7 @@ static void k_VirtualFree(void) {                        /* (addr, size, type) *
     }
     RET(1, 3);
 }
+static void k_VirtualLock(void) { RET(1, 2); }          /* (addr, size), and VirtualUnlock: no paging to keep it from */
 static void k_VirtualProtect(void) { if (A32(3)) MEM32(A32(3)) = 0x04u; RET(1, 4); }   /* PAGE_READWRITE before */
 static void k_VirtualQuery(void) {                       /* (addr, &MEMORY_BASIC_INFORMATION, len) */
     uint32_t a = A32(0), m = A32(1);
@@ -722,6 +723,8 @@ const win32hle_shim win32hle_kernel32[] = {
     { "VirtualAlloc",       k_VirtualAlloc },
     { "VirtualFree",        k_VirtualFree },
     { "VirtualProtect",     k_VirtualProtect },
+    { "VirtualLock",        k_VirtualLock },
+    { "VirtualUnlock",      k_VirtualLock },
     { "VirtualQuery",       k_VirtualQuery },
     { "IsBadReadPtr",       k_IsBadReadPtr },
     { "IsBadWritePtr",      k_IsBadWritePtr },

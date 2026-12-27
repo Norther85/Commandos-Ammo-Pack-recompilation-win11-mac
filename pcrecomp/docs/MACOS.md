@@ -101,18 +101,35 @@ COM classes this host lacks (with the class's name when it knows it),
 GetProcAddress misses, and the crash, if there was one. The run's log
 (`smoke/run.log`) traces every file open (`HLE_FILETRACE=1`).
 
+## The picture's settings
+
+Every port has them, from `apphost.c`: the scaling (`sharp`, `smooth`, `crt`, `nearest`,
+`integer`, `fsr`), vivid color and full screen, in the menu the Windows presenter opens
+on F10. F9 to F12 work as on Windows, but on a Mac's keyboard F10 is the mute key and F11
+shows the desktop, so the menu is on Cmd+comma too (the program's own Settings...) and in
+the top bar, under Picture (`menubar.m`); Ctrl+Cmd+F is full screen, as in any Mac
+program. They are kept for the next start in `<id>.window`. Ctrl+Cmd lets go of the mouse.
+In full screen the top bar stays away, since a game scrolls at the screen's edge.
+
+A port adds lines of its own below them, in both menus: `.menu` and `.menu_n` in `mac/port.c`
+(at most eight, `hle_menu_item_t`, a submenu with ids from `APPHOST_MENU`), and `.menu_chosen`,
+called with the id. `apphost_set` keeps what was chosen in the same `<id>.window`,
+`apphost_setting` reads it at the next start, and `apphost_note` says it in the window's title for
+a moment. Commandos has its wide picture there (`commandos-recomp/src/runtime/mac.c`).
+
 ## The program's options
 
 | Option | |
 |---|---|
 | `--game DIR`, `--cd DIR`, `--data DIR` | the drives and where writes go (above) |
 | `--rebased DIR` | where `tools/rebase.py` put the exe (default `work/rebased`) |
-| `--fullscreen`, `--scale MODE` | F11 toggles full screen, F12 the scaling; Ctrl+Cmd lets go of the mouse |
+| `--fullscreen`, `--scale MODE`, `--look natural\|vivid` | how the window starts: options first, then what the player left (`<id>.window`), then `.scale` in `mac/port.c`. `fsr` (`screen_fsr.m`, AMD's FSR 1 in Metal) draws edges and small letters smooth: for painted or rendered art, not pixel art |
 | `--headless` | no window: for tests |
 | `--dry` | bind the imports, list what is not answered, stop |
 | `--strict` | stop at the bind if anything is not answered (by default a stub names itself when called) |
 | `--watchdog S` | after S seconds, say where the game is and stop (exit code 4) |
 | `--shot S FILE`, `--key S KEY`, `--click S X Y`, `--quit S` | the test script, at S seconds |
+| `--control FILE` | the same while it runs: a line added to FILE is done at once (`click X Y`, `rclick X Y`, `move X Y`, `key KEY`, `type TEXT`, `shot FILE`, `quit`). `key` goes straight to the game; `press KEYS` is a key as the window gets it (`F12`, `Cmd+,`), and `bar MENU/ITEM` a click in the top bar (`bar Picture/Scaling/CRT`): the window has to be in front for `press`. `shown FILE` saves the window as it is, scaled, where `shot` saves the game's own frame |
 | `--trace` | every import call |
 
 Variables: `HLE_FILETRACE=1` logs file opens (`2` also logs reads and seeks),

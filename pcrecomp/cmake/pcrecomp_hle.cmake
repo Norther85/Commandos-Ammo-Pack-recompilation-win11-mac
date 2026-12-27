@@ -22,6 +22,9 @@
 # sdl2 sdl2_ttf ffmpeg pkgconf cmake ninja); docs/MACOS.md is the guide.
 include(${CMAKE_CURRENT_LIST_DIR}/pcrecomp_gen.cmake)
 set(PCRECOMP_HLE_RUNTIME "${CMAKE_CURRENT_LIST_DIR}/../runtime")
+if(APPLE)
+  enable_language(OBJC)   # win32hle's screen_fsr.m (the fsr scaling: Metal) and menubar.m (the top bar: AppKit)
+endif()
 
 function(pcrecomp_hle_executable target)
   cmake_parse_arguments(H "" "GEN_DIR;MEM_BASE" "SOURCES;DEFINES" ${ARGN})
@@ -34,8 +37,23 @@ function(pcrecomp_hle_executable target)
   set(rt "${PCRECOMP_HLE_RUNTIME}")
   file(GLOB hle CONFIGURE_DEPENDS "${rt}/win32hle/*.c")
   list(FILTER hle EXCLUDE REGEX "_selftest\\.c$")
+  if(APPLE)
+    list(APPEND hle "${rt}/win32hle/screen_fsr.m" "${rt}/win32hle/menubar.m")
+  endif()
   add_executable(${target} ${H_SOURCES} ${hle} "${rt}/cdda/cdda.c")
   pcrecomp_gen_sources(${target} DIR "${H_GEN_DIR}")
+  if(PCRECOMP_GEN_OPT AND CMAKE_GENERATOR MATCHES "Ninja")
+    # Optimised, the biggest generated files take clang 2 GB each, and a job for
+    # every core would run a 16 GB Mac out of memory (and its disk, which macOS
+    # swaps to, out of space): one for every 4 GB.
+    cmake_host_system_information(RESULT mem QUERY TOTAL_PHYSICAL_MEMORY)
+    math(EXPR jobs "${mem} / 4000")
+    if(jobs LESS 1)
+      set(jobs 1)
+    endif()
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS pcrecomp_gen=${jobs})
+    set_target_properties(${target} PROPERTIES JOB_POOL_COMPILE pcrecomp_gen)
+  endif()
   target_include_directories(${target} PRIVATE
     "${rt}/recomp32" "${rt}/win32hle" "${rt}" "${H_GEN_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime")
   target_compile_definitions(${target} PRIVATE
@@ -56,6 +74,7 @@ function(pcrecomp_hle_executable target)
   endif()
   if(APPLE)
     target_link_options(${target} PRIVATE -Wl,-stack_size,0x4000000)
+    target_link_libraries(${target} PRIVATE "-framework Metal" "-framework QuartzCore" "-framework AppKit")
   endif()   # Linux: the main stack is RLIMIT_STACK's (ulimit -s 65536 before a run)
   message(STATUS "pcrecomp: ${target}: win32hle host, guest memory at ${H_MEM_BASE}, ffmpeg ${PCRECOMP_HLE_FFMPEG_FOUND}")
 endfunction()

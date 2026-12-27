@@ -124,6 +124,11 @@ static uint32_t create_file(const char *name, uint32_t access, uint32_t disp, ui
     if (is_device(name, path, sizeof path)) {
         if (!path[0]) { hle_set_last_error(ERROR_FILE_NOT_FOUND); return INVALID_HANDLE; }
         exists = 1;
+    } else if (!(access & 0x40000000u) && disp == 4 && hle_host_path(name, path, sizeof path)) {
+        /* OPEN_ALWAYS, only to be read, and it is there: that file, not a new
+         * and empty one in the overlay that would then hide it. Jagged
+         * Alliance 2 opens BINARYDATA\ja2bin.dat so (its "Runtime error"). */
+        exists = 1;
     } else if (!(access & 0x40000000u) && (disp == 1 || disp == 2 || disp == 4) && !parent_dir_exists(name)) {
         /* Made only to be read, in a folder that is not there: Windows fails
          * it (ERROR_PATH_NOT_FOUND), and a game can count on that. Commandos
@@ -141,6 +146,11 @@ static uint32_t create_file(const char *name, uint32_t access, uint32_t disp, ui
         exists = stat(path, &there) == 0;
     } else {
         exists = hle_host_path(name, path, sizeof path);
+        if (!exists) {                          /* the listings know: no need to ask the disk */
+            if (hle_filetrace()) fprintf(stderr, "[file] CreateFileA \"%s\" disp %u -> %s not there\n", name, disp, path);
+            hle_set_last_error(errno_to_win(ENOENT));
+            return INVALID_HANDLE;
+        }
     }
     int rd = (access & 0x80000000u) || !(access & 0x40000000u), wr = (access & 0x40000000u) != 0;
     int fl = rd && wr ? O_RDWR : wr ? O_WRONLY : O_RDONLY;

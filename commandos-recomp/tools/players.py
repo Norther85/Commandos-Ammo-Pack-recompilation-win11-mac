@@ -4,7 +4,7 @@
     py -3 tools/players.py bel up 2 [--server]    start players 1 and 2 (and the game's
                                                   own mpserver.exe), and wait: quit ends it
                                                   --window: in windows, to play by hand
-                                                  --wide 1920x1080: that picture for 1024x768 (Windows);
+                                                  --wide 1920x1080: that picture for 1024x768;
                                                   1280x720,off: player 1 with it, the others without
                                                   --net 1280x720: a server that wants the missions at that size
     py -3 tools/players.py bel do 1 "click 320 240" "wait 2" "shot"
@@ -33,8 +33,9 @@ from games import GAME, PROJECT, WORK  # noqa: E402
 MAC = sys.platform == 'darwin'
 BUILD, EXE = ('build-mac', '') if MAC else ('build', '.exe')
 HOST = os.environ.get('PLAYER_EXE') or {'bel': 'commandos', 'btcod': 'commandos_mp'}[GAME] + EXE   # another build in <game>/build
+SERVER = os.environ.get('SERVER_EXE') or 'mpserver'    # the Mac's, the same way
 BASE = os.path.join(PROJECT, GAME)
-DIR = os.path.join(WORK, 'players-mac' if MAC else 'players')
+DIR = os.environ.get('PLAYERS_DIR') or os.path.join(WORK, 'players-mac' if MAC else 'players')
 WIDE = (sys.argv[sys.argv.index('--wide'):][1] if '--wide' in sys.argv else 'off').split(',')
 NET = sys.argv[sys.argv.index('--net'):][1] if '--net' in sys.argv else None
 QUIET = {} if MAC else {'creationflags': 0x08000000}   # CREATE_NO_WINDOW
@@ -52,8 +53,8 @@ def server_command():
     if not MAC:
         return [os.path.join(BASE, BUILD, 'commandos-server.exe'), NET] if NET else [os.path.join(BASE, 'game', 'mpserver.exe')]
     own = os.path.join(PROJECT, 'server')
-    return [os.path.join(own, BUILD, 'mpserver'), '--game', os.path.join(BASE, 'game'),
-            '--rebased', os.path.join(own, 'work', 'rebased'), '--data', os.path.join(DIR, 'server')]
+    return [os.path.join(own, BUILD, SERVER), '--game', os.path.join(BASE, 'game'),
+            '--rebased', os.path.join(own, 'work', 'rebased'), '--data', os.path.join(DIR, 'server'), '--size', NET or '640x480']
 
 
 def player_command(n, window):
@@ -62,7 +63,7 @@ def player_command(n, window):
         return [program, '--run', '--windowed' if window else '--headless', '--saves', place(n, 'saves'),
                 '--control', place(n, 'control.txt'), '--wide', wide(n)]
     return [program, '--game', os.path.join(BASE, 'game'), '--rebased', os.path.join(WORK, 'rebased'),
-            '--data', place(n, 'saves'), '--control', place(n, 'control.txt')] + ([] if window else ['--headless'])
+            '--data', place(n, 'saves'), '--control', place(n, 'control.txt'), '--wide', wide(n)] + ([] if window else ['--headless'])
 
 
 def up(count, server, window):
@@ -77,7 +78,7 @@ def up(count, server, window):
         os.makedirs(place(n, 'saves'))
         open(place(n, 'control.txt'), 'w').close()
         if WIDE != ['off']:                     # the last size of the Video menu: 1024x768, or the wide one
-            cfg = os.path.join(place(n, 'saves'), 'Pyro Studios',
+            cfg = os.path.join(place(n, 'saves'), *(['User', 'Documents'] if MAC else []), 'Pyro Studios',
                                {'bel': 'Commandos', 'btcod': 'CommandosMissionPack'}[GAME], 'OUTPUT')
             os.makedirs(cfg)
             with open(os.path.join(cfg, 'COMANDO.CFG'), 'w', newline='\r\n') as f:

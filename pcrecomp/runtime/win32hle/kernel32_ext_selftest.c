@@ -88,8 +88,8 @@ static void guest(void) {
 #define ENTRY_VA2 0x00402000u
 #define OPEN_ALWAYS 4u
 static uint32_t V_Append, V_Folder, V_MkDirs, V_Exists;
-static uint32_t g_buf, g_more1, g_more2, g_deep, g_probe, g_probe_ok;
-static uint32_t r_append1, r_append2, r_folder, r_mk1, r_mk2, r_exists, r_probe, r_probe_ok;
+static uint32_t g_buf, g_more1, g_more2, g_deep, g_probe, g_probe_ok, g_probe_has;
+static uint32_t r_append1, r_append2, r_folder, r_mk1, r_mk2, r_exists, r_probe, r_probe_ok, r_probe_has;
 static char s_append1[260], s_append2[260], s_folder[260];
 static void guest_shell(void) {
     GUEST_PROLOGUE(ENTRY_VA2);
@@ -116,6 +116,11 @@ static void guest_shell(void) {
     RECOMP_ICALL(V_Create);
     r_probe_ok = eax;
     if (r_probe_ok != 0xFFFFFFFFu) { PUSH32(esp, r_probe_ok); RECOMP_ICALL(V_Close); }
+    PUSH32(esp, 0); PUSH32(esp, 0); PUSH32(esp, OPEN_ALWAYS); PUSH32(esp, 0);
+    PUSH32(esp, 0); PUSH32(esp, GENERIC_READ); PUSH32(esp, g_probe_has);
+    RECOMP_ICALL(V_Create);
+    r_probe_has = eax;
+    if (r_probe_has != 0xFFFFFFFFu) { PUSH32(esp, r_probe_has); RECOMP_ICALL(V_Close); }
     eax = 0;
 }
 
@@ -295,6 +300,8 @@ int main(void) {
         g_more1 = hle_guest_strdup("\\Pyro Studios"), g_more2 = hle_guest_strdup("x\\..\\.\\Commandos");
         g_deep = hle_guest_strdup("U:\\Documents\\Pyro Studios\\Commandos\\OUTPUT");
         g_probe = hle_guest_strdup("C:\\NOSUCH\\MAPA0000.MIS"), g_probe_ok = hle_guest_strdup("C:\\MAPS\\NEW.MIS");
+        g_probe_has = hle_guest_strdup("C:\\MAPS\\A.MAP");
+        { FILE *f = fopen("/tmp/hleov/game/maps/a.map", "w"); if (f) fputs("map", f), fclose(f); }
         mach_enter();
         guest_shell();
         mach_leave();
@@ -309,6 +316,8 @@ int main(void) {
            r_probe == 0xFFFFFFFFu && access("/tmp/hleov/mod/NOSUCH", F_OK) != 0 && access("/tmp/hleov/game/NOSUCH", F_OK) != 0);
         ok("CreateFileA read-only OPEN_ALWAYS in the game's folder makes the file in the overlay",
            r_probe_ok != 0xFFFFFFFFu && access("/tmp/hleov/mod/maps/NEW.MIS", F_OK) == 0);
+        ok("CreateFileA read-only OPEN_ALWAYS of a file the game has opens it, no empty one in the overlay",
+           r_probe_has != 0xFFFFFFFFu && access("/tmp/hleov/mod/maps/A.MAP", F_OK) != 0);
         hle_set_overlay(NULL, NULL);
     }
 

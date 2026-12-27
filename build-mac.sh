@@ -17,6 +17,7 @@
 #   --language LANG    the language to unpack from GOG's installer: en-US (the
 #                      default), de-DE, es-ES, fr-FR or it-IT
 #   --relift           recompile the exe to C even if the C is up to date
+#   --quick            compile without optimising: quicker to build, slower to run
 #   --smoke            then a short test run, with no window
 #   -h, --help         this help
 #
@@ -100,13 +101,14 @@ sys.exit(sys.version_info < (3, 10) or capstone.cs_version()[0] != 5)' 2>/dev/nu
 }
 
 ARGS=("$@")
-CHECK=0 INSTALL=0 RELIFT=0 SMOKE=0 GOG_LANG=en-US GIVEN='' ONLY=''
+CHECK=0 INSTALL=0 RELIFT=0 SMOKE=0 QUICK=0 GOG_LANG=en-US GIVEN='' ONLY=''
 while [ $# -gt 0 ]; do
   case $1 in
     --check) CHECK=1 ;;
     --install) INSTALL=1 ;;
     --relift) RELIFT=1 ;;
     --smoke) SMOKE=1 ;;
+    --quick) QUICK=1 ;;
     --game)
       [ $# -ge 2 ] || fail "--game needs one: bel or btcod"
       ONLY=$2; shift ;;
@@ -421,7 +423,15 @@ step "Recompiling $EXENAME to C"
 recompile "$G" "$EXENAME" "$SHA" "$GEN" "about two minutes"
 
 # ---------------------------------------------------------------- the build and the app
-step "Building (about a minute the first time)"
+if [ "$QUICK" = 1 ]; then OPT=OFF T='about a minute'; else OPT=ON T='two to ten minutes'; fi
+step "Building ($T the first time)"
+if [ -e "$PROJ/build-mac/build.ninja" ]; then
+  grep -q "^PCRECOMP_GEN_OPT:BOOL=$OPT\$" "$PROJ/build-mac/CMakeCache.txt" ||
+    cmake -DPCRECOMP_GEN_OPT=$OPT "$PROJ/build-mac" >/dev/null || fail "cmake failed in $PROJ/build-mac"
+else
+  cmake -S "$PROJ" -B "$PROJ/build-mac" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPCRECOMP_GEN_OPT=$OPT >/dev/null ||
+    fail "cmake failed in $PROJ"
+fi
 "$VPY" -I "$MACPORT" build "$PROJ" || fail "the build failed: see above"
 
 # The app holds a copy of the game, and copying and signing it takes minutes on a
@@ -472,11 +482,26 @@ else
 # either game, on Macs and on Windows PCs, connect to this Mac's address.
 cd "$(dirname "$0")" || exit 1
 LOG="$HOME/Library/Logs/Commandos Server.log"
-echo "Commandos network server, on ports 4321 and 4322. Ctrl-C or closing this window ends it."
-./mpserver --game game --rebased rebased 2>"$LOG"
+SIZE=''
+while [ -z "$SIZE" ]; do
+  cat <<'ASK'
+Commandos network server. The size of the missions, for every player:
+
+  1  640x480    the original
+  2  1280x720   wide
+  3  1920x1080  wide, experimental
+
+ASK
+  printf 'Number, or Enter for 1: '
+  read -r n || exit 1
+  case $n in ''|1) SIZE=640x480 ;; 2) SIZE=1280x720 ;; 3) SIZE=1920x1080 ;; *) echo ;; esac
+done
+echo
+echo "On ports 4321, 4322 and 4323. Ctrl-C or closing this window ends it."
+./mpserver --game game --rebased rebased --size "$SIZE" 2>"$LOG"
 code=$?
 if [ $code = 255 ]; then
-  echo "It could not start: something on this Mac uses port 4321 or 4322. Is a server running already?"
+  echo "It could not start: something on this Mac uses port 4321, 4322 or 4323. Is a server running already?"
 elif [ $code != 0 ]; then
   echo "It ended with code $code. Its log: $LOG"
 fi
@@ -485,15 +510,17 @@ EOF
   chmod +x "$SRVDIR/Commandos Server.command"
   ok "$SRVDIR"
   if [ "$SMOKE" = 1 ]; then
-    (cd "$SRVDIR" && exec ./mpserver --game game --rebased rebased >/dev/null 2>&1) &
+    (cd "$SRVDIR" && exec ./mpserver --game game --rebased rebased --size 1280x720 >/dev/null 2>&1) &
     pid=$! up=0
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
       sleep 0.5
-      if [ "$(lsof -nP -a -p $pid -iTCP -sTCP:LISTEN 2>/dev/null | grep -c ':432[12] ')" = 2 ]; then up=1; break; fi
+      if [ "$(lsof -nP -a -p $pid -iTCP -sTCP:LISTEN 2>/dev/null | grep -c ':432[123] ')" = 3 ]; then up=1; break; fi
     done
+    says=$(nc -w 2 127.0.0.1 4323 </dev/null)
     kill $pid 2>/dev/null; wait $pid 2>/dev/null
-    [ $up = 1 ] || fail "the server did not open ports 4321 and 4322 (is another one running?)"
-    ok "it starts and listens on ports 4321 and 4322"
+    [ $up = 1 ] || fail "the server did not open ports 4321, 4322 and 4323 (is another one running?)"
+    [ "$says" = "COMMANDOS 1280x720" ] || fail "the server does not say the size of the missions: $says"
+    ok "it starts, listens on ports 4321 and 4322, and says the missions' size on 4323"
   fi
 fi
 
@@ -503,14 +530,15 @@ cat <<EOF
   Play:     open "$APP"
             or drag it to Applications first: the game is inside it.
             It uses Homebrew's SDL2 and ffmpeg, so keep those installed.
-  Keys:     F11 full screen, F12 sharp or smooth scaling,
-            Ctrl+Cmd lets go of the mouse
+  Settings: Cmd+comma, or Picture in the top bar: wide picture, scaling, color, full screen
+  Keys:     F11 full screen, F12 scaling, F9 color, Ctrl+Cmd lets go of the mouse
   Saves:    $DATA
 EOF
 if [ -n "$SRVEXE" ]; then
   cat <<EOF
   Network:  ${SRVDIR#"$ROOT/"}
-            has the server: double-click Commandos Server.command, and players
-            connect to this Mac's address. A game asks once for the local network: Allow.
+            has the server: double-click Commandos Server.command, choose the size of the
+            missions, and players connect to this Mac's address. A game asks once for the
+            local network: Allow.
 EOF
 fi

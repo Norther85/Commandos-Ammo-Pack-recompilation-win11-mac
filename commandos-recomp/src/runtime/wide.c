@@ -13,7 +13,8 @@
  *     a network game ask for 640x480 and get it.
  *   - for its size the game opens <W>X<H>.WAD, the frame around a mission, and
  *     MENU<W>.BMP, the menu's background. Both are made here, from the user's own
- *     archive, into a folder beside the program. The game reads only the archive
+ *     archive, into a folder of ours (Windows: beside the program; a Mac: with the
+ *     saves). The game reads only the archive
  *     while it has one, but a file it opens to write (flags 1 or 2) is always on the
  *     disk: its open (WIDE_OPEN; thiscall, path, flags) gets our path that way.
  *   - the name of the size in the Video menu is a cached string (WIDE_NAME, with
@@ -52,9 +53,49 @@ void MODE_SHIM(void) {
     MODE_LIFTED();
 }
 
+/* What the systems do differently. What the game is handed is an address: on Windows
+ * it shares our memory and our paths; on win32hle (a Mac) it has a memory and drives of
+ * its own, so a text is copied into the first and a path said in terms of the second. */
 #ifdef _WIN32
 #include <windows.h>
-typedef struct { char wad[600], bmp[600], wad_name[32], bmp_name[32]; } files;
+#define SEP "\\"
+#define same_name(a, b) (!_stricmp(a, b))
+#define same_start(a, b, n) (!_strnicmp(a, b, n))
+#define process_id() ((unsigned long)GetCurrentProcessId())
+static void make_folder(const char* path) { CreateDirectoryA(path, NULL); }
+static int put_in_place(const char* own, const char* to) {
+    int ok = MoveFileExA(own, to, MOVEFILE_REPLACE_EXISTING) || GetFileAttributesA(to) != INVALID_FILE_ATTRIBUTES;
+    DeleteFileA(own);
+    return ok;
+}
+static const char* game_text(uint32_t at) { return (const char*)(uintptr_t)at; }
+static uint32_t text_for_game(const char* s) { return (uint32_t)(uintptr_t)s; }
+static void path_for_game(uint32_t* at, const char* path) { *at = text_for_game(path); }
+#else
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "win32hle.h"
+#define SEP "/"
+#define same_name(a, b) (!strcasecmp(a, b))
+#define same_start(a, b, n) (!strncasecmp(a, b, n))
+#define process_id() ((unsigned long)getpid())
+static void make_folder(const char* path) { mkdir(path, 0755); }
+static int put_in_place(const char* own, const char* to) {
+    int ok = !rename(own, to) || !access(to, R_OK);
+    unlink(own);
+    hle_path_changed();
+    return ok;
+}
+static const char* game_text(uint32_t at) { return (const char*)hle_ptr(at); }
+static uint32_t text_for_game(const char* s) { return hle_guest_strdup(s); }
+static void path_for_game(uint32_t* at, const char* path) {
+    if (!*at) *at = hle_va(hle_alloc(600));
+    hle_guest_path(path, (char*)hle_ptr(*at), 600);
+}
+#endif
+
+typedef struct { char wad[600], bmp[600], wad_name[32], bmp_name[32]; uint32_t wad_at, bmp_at; } files;
 static files g_files[2];                   /* the wide picture's, a network mission's */
 static char g_archive[512], g_out[512];
 static int s_w, s_h;                       /* the size being made */
@@ -71,7 +112,7 @@ static uint8_t* archive_file(FILE* f, const char* path, uint32_t* size) {
         for (;; at += 44) {
             if (fseek(f, (long)at, SEEK_SET) || fread(e, 1, 44, f) != 44 || e[32] == 0xFF) return NULL;
             e[31] = 0;
-            if (strlen((char*)e) == n && !_strnicmp((char*)e, path, n)) break;
+            if (strlen((char*)e) == n && same_start((char*)e, path, n)) break;
         }
         at = rd32(e + 40);
         path += n + (path[n] == '\\');
@@ -202,12 +243,11 @@ static int make_bmp(const uint8_t* b, uint32_t size, const char* to) {
  * game (a network game on one PC) may be reading the file the first one made. If
  * it has it open at this moment, that one stays: both make the same. */
 static int make_file(int (*make)(const uint8_t*, uint32_t, const char*), const uint8_t* b, uint32_t n, const char* to) {
-    char own[560];
-    snprintf(own, sizeof own, "%s.%lu", to, GetCurrentProcessId());
-    int ok = make(b, n, own);
-    if (ok && !MoveFileExA(own, to, MOVEFILE_REPLACE_EXISTING)) ok = GetFileAttributesA(to) != INVALID_FILE_ATTRIBUTES;
-    DeleteFileA(own);
-    return ok;
+    char own[640];
+    snprintf(own, sizeof own, "%s.%lu", to, process_id());
+    if (make(b, n, own)) return put_in_place(own, to);
+    remove(own);
+    return 0;
 }
 
 /* The two files for a size. */
@@ -215,10 +255,10 @@ static int make_files(files* o, int w, int h) {
     int ok = 0;
     snprintf(o->wad_name, sizeof o->wad_name, "%dX%d.WAD", w, h);
     snprintf(o->bmp_name, sizeof o->bmp_name, "MENU%d.BMP", w);
-    snprintf(o->wad, sizeof o->wad, "%s\\%s", g_out, o->wad_name);
-    snprintf(o->bmp, sizeof o->bmp, "%s\\%s", g_out, o->bmp_name);
+    snprintf(o->wad, sizeof o->wad, "%s" SEP "%s", g_out, o->wad_name);
+    snprintf(o->bmp, sizeof o->bmp, "%s" SEP "%s", g_out, o->bmp_name);
     s_w = w, s_h = h;
-    CreateDirectoryA(g_out, NULL);
+    make_folder(g_out);
     FILE* f = fopen(g_archive, "rb");
     if (f) {
         uint32_t n = 0, m = 0;
@@ -228,6 +268,7 @@ static int make_files(files* o, int w, int h) {
         free(wad), free(bmp);
         fclose(f);
     }
+    path_for_game(&o->wad_at, o->wad), path_for_game(&o->bmp_at, o->bmp);
     /* without them the game would stop: its own size then */
     if (!ok) fprintf(stderr, "[wide] could not make the files for %dx%d from %s: the game's own size stays\n", w, h, g_archive);
     return ok;
@@ -240,7 +281,7 @@ void wide_start(const char* archive, const char* out) {
     if (!g_wide_w) return;
     if (!make_files(&g_files[0], g_wide_w, g_wide_h)) { g_wide_w = g_wide_h = 0; return; }
     snprintf(name, sizeof name, "%d X %d", g_wide_w, g_wide_h);
-    MEM32(WIDE_NAME) = (uint32_t)(uintptr_t)name;
+    MEM32(WIDE_NAME) = text_for_game(name);
     MEM32(WIDE_NAME_FLAGS) |= WIDE_NAME_BIT;
     fprintf(stderr, "[wide] 1024x768 is %dx%d\n", g_wide_w, g_wide_h);
 }
@@ -251,28 +292,25 @@ void wide_net(int w, int h) {
     fprintf(stderr, "[wide] network missions are %dx%d\n", g_net_w ? g_net_w : 640, g_net_w ? g_net_h : 480);
 }
 
-static const char* wide_file(const char* path) {
-    if (!path) return NULL;
+static uint32_t wide_file(const char* path) {
+    if (!path) return 0;
     const char* s = strrchr(path, '\\');
     s = s ? s + 1 : path;
     for (int i = 0; i < 2; i++) {
         if (i ? !g_net_w : !g_wide_w) continue;
-        if (!_stricmp(s, g_files[i].wad_name)) return g_files[i].wad;
-        if (!_stricmp(s, g_files[i].bmp_name)) return g_files[i].bmp;
+        if (same_name(s, g_files[i].wad_name)) return g_files[i].wad_at;
+        if (same_name(s, g_files[i].bmp_name)) return g_files[i].bmp_at;
     }
-    return NULL;
+    return 0;
 }
-#endif
 
 void OPEN_LIFTED(void);
 void OPEN_SHIM(void) {
-#ifdef _WIN32
-    const char* ours = wide_file((const char*)(uintptr_t)MEM32(g_esp + 4));
+    uint32_t ours = wide_file(game_text(MEM32(g_esp + 4)));
     if (ours) {
-        MEM32(g_esp + 4) = (uint32_t)(uintptr_t)ours;
+        MEM32(g_esp + 4) = ours;
         MEM32(g_esp + 8) |= 2;
     }
-#endif
     OPEN_LIFTED();
 }
 

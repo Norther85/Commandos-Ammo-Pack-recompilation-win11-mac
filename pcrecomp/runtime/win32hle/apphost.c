@@ -31,7 +31,7 @@
 int hle_cdrom_mount(char letter, const char *disc_dir);   /* cdrom.c */
 
 const apphost_game *apphost;
-char apphost_game_dir[1024], apphost_cd_dir[1024];
+char apphost_game_dir[1024], apphost_cd_dir[1024], apphost_own_dir[1024];
 static char g_rebased[1024] = "work/rebased";
 static char g_data_dir[1024];
 static char g_crash_log[1200];
@@ -204,13 +204,14 @@ static void test_type(const char *s) {                   /* each letter as its k
         sleep_ms(80);
     }
 }
-static void test_click(int x, int y) {
+static void test_press(uint32_t down, int x, int y) {
     mach_enter(); hle_input_mouse(0x0200, x, y); mach_leave();                             /* WM_MOUSEMOVE */
     sleep_ms(200);
-    mach_enter(); hle_input_mouse(0x0201, x, y); mach_leave();                             /* WM_LBUTTONDOWN */
+    mach_enter(); hle_input_mouse(down, x, y); mach_leave();
     sleep_ms(120);
-    mach_enter(); hle_input_mouse(0x0202, x, y); mach_leave();                             /* WM_LBUTTONUP */
+    mach_enter(); hle_input_mouse(down + 1, x, y); mach_leave();
 }
+static void test_click(int x, int y) { test_press(0x0201, x, y); }                        /* WM_LBUTTONDOWN, UP */
 static void test_shot(double at, const char *file) {
     mach_enter();
     int ok = apphost_frame_bmp(file);
@@ -219,7 +220,10 @@ static void test_shot(double at, const char *file) {
 }
 
 /* --control FILE: a test drives the running game by adding lines to FILE:
- * "move X Y", "click X Y", "key KEY", "type TEXT", "shot FILE", "quit". */
+ * "move X Y", "click X Y", "rclick X Y" (the right button), "key KEY",
+ * "type TEXT", "shot FILE", "shown FILE" (the window as it is, scaled: a .bmp),
+ * "quit". "key" goes straight to the game; on a Mac "press KEYS" is a key as the
+ * window gets it (F12, Cmd+,) and "bar MENU/ITEM" a click in the top bar. */
 static char g_control[1024];
 static void *control_thread(void *arg) {
     (void)arg;
@@ -236,12 +240,18 @@ static void *control_thread(void *arg) {
             line[strcspn(line, "\r\n")] = 0;
             double at = now_s() - g_t0;
             if (!strncmp(line, "shot ", 5)) { test_shot(at, line + 5); continue; }
+            if (!strncmp(line, "shown ", 6)) { hle_screen_shown(line + 6); continue; }
             fprintf(stderr, "[apphost] %.1f s: %s\n", at, line);
             if (sscanf(line, "click %d %d", &x, &y) == 2) test_click(x, y);
+            else if (sscanf(line, "rclick %d %d", &x, &y) == 2) test_press(0x0204, x, y);
             else if (sscanf(line, "move %d %d", &x, &y) == 2) { mach_enter(); hle_input_mouse(0x0200, x, y); mach_leave(); }
             else if (!strncmp(line, "key ", 4)) test_key(parse_vk(line + 4));
             else if (!strncmp(line, "type ", 5)) test_type(line + 5);
             else if (!strcmp(line, "quit")) hle_exit(0);
+#ifdef __APPLE__
+            else if (!strncmp(line, "press ", 6)) hle_menubar_press(line + 6);
+            else if (!strncmp(line, "bar ", 4)) hle_menubar_click(line + 4);
+#endif
         }
         fclose(f);
     }
@@ -358,7 +368,7 @@ static void usage(const char *prog) {
             "  --cd DIR          a disc folder (tools/macport/disc.py) as the CD, D:\\\n"
             "  --data DIR        everything the game writes goes here; its folder stays as it was\n"
             "  --rebased DIR     where tools/rebase.py put the exe (default: work/rebased)\n"
-            "  --fullscreen | --headless | --scale sharp|smooth|crt|nearest|integer\n"
+            "  --fullscreen | --headless | --scale sharp|smooth|crt|nearest|integer|fsr | --look natural|vivid\n"
             "  --strict          stop at the bind if an import is not answered\n"
             "  --dry             map and bind, list what is not answered, and stop\n"
             "  --trace           log every import called\n"
@@ -368,8 +378,149 @@ static void usage(const char *prog) {
             "  --click S X Y     click the game's screen at X,Y at S seconds (repeatable)\n"
             "  --quit S          end the run at S seconds\n"
             "  --control FILE    do what is added to FILE, a line each: move X Y, click X Y, key KEY, type TEXT,\n"
-            "                    shot FILE, quit\n%s%s",
+            "                    shot FILE, shown FILE (the window, scaled), press KEYS (on a Mac, a key as the\n"
+            "                    window gets it: F12, Cmd+,), bar MENU/ITEM (its top bar), quit\n%s%s",
             prog, apphost->usage ? apphost->usage : "", apphost->usage ? "\n" : "");
+}
+
+/* ------------------------------------------------ the picture's settings */
+
+/* A word in the window's title, for a while. */
+static uint32_t g_note_until;
+static void title_note(const char *note, uint32_t ms) {
+    char t[256];
+    snprintf(t, sizeof t, "%s - %s", apphost->title, note);
+    hle_screen_title(t);
+    g_note_until = hle_ticks_ms() + ms;
+}
+
+/* How the player left the window, for the next start: <id>.window, beside the
+ * registry. The options come first, then this, then the port's own choice of
+ * scaling. A port's own settings (apphost_set) are lines of the same file. */
+static char g_window_file[1200];
+static struct { char name[16], value[48]; } g_own[8];
+static int g_own_n;
+static void window_write(const char *scale, int fullscreen) {
+    FILE *f = fopen(g_window_file, "w");
+    if (!f) return;
+    fprintf(f, "scale=%s\nfullscreen=%d\nvivid=%d\n", scale, fullscreen, hle_screen_is_vivid());
+    for (int i = 0; i < g_own_n; i++) fprintf(f, "%s=%s\n", g_own[i].name, g_own[i].value);
+    fclose(f);
+}
+static void window_changed(const char *scale, int bars, int fullscreen) {
+    (void)bars;
+    char now[64];
+    snprintf(now, sizeof now, "%s%s", scale, hle_screen_is_vivid() ? ", vivid" : "");
+    title_note(now, 2000);
+    fprintf(stderr, "[apphost] the picture: %s%s\n", now, fullscreen ? ", full screen" : "");
+    window_write(scale, fullscreen);
+}
+const char *apphost_setting(const char *name) {
+    for (int i = 0; i < g_own_n; i++) if (!strcmp(g_own[i].name, name)) return g_own[i].value;
+    return NULL;
+}
+static void own_set(const char *name, const char *value) {
+    int i = 0;
+    while (i < g_own_n && strcmp(g_own[i].name, name)) i++;
+    if (i == (int)(sizeof g_own / sizeof *g_own)) return;
+    if (i == g_own_n) snprintf(g_own[g_own_n++].name, sizeof g_own->name, "%s", name);
+    snprintf(g_own[i].value, sizeof g_own->value, "%s", value);
+}
+void apphost_set(const char *name, const char *value) {
+    int full;
+    const char *scale = hle_screen_settings(NULL, &full);
+    own_set(name, value);
+    window_write(scale, full);
+}
+void apphost_note(const char *note) { title_note(note, 4000); }
+static void window_as_left(const char *scale, const char *look, int *fullscreen) {
+    char line[80], left[32] = "";
+    FILE *f = fopen(g_window_file, "r");
+    while (f && fgets(line, sizeof line, f)) {
+        char *value = strchr(line, '=');
+        if (!value) continue;
+        line[strcspn(line, "\r\n")] = 0, *value++ = 0;
+        if (!strcmp(line, "scale")) snprintf(left, sizeof left, "%s", value);
+        else if (!strcmp(line, "fullscreen")) *fullscreen |= atoi(value) == 1;
+        else if (!strcmp(line, "vivid")) hle_screen_vivid(atoi(value) == 1);
+        else own_set(line, value);
+    }
+    if (f) fclose(f);
+    if (look) hle_screen_vivid(!strcmp(look, "vivid"));
+    if (scale && !hle_screen_scale(scale)) fprintf(stderr, "[apphost] --scale %s: unknown\n", scale);
+    if (!scale && !hle_screen_scale(left) && apphost->scale) hle_screen_scale(apphost->scale);
+    hle_screen_settings_hook = window_changed;
+}
+
+/* The menu the Windows presenter opens on F10, with its names (present.c). On a
+ * Mac F10 is the mute key, F11 shows the desktop and both want fn, so there it
+ * is on Cmd+comma too, and in the top bar (menubar.m). */
+enum { PIC_MENU = 1, PIC_VIVID, PIC_FULL, PIC_LET_GO, PIC_SCALE };   /* PIC_SCALE + i: k_scales[i] */
+static const char *const k_scales[] = { "sharp", "smooth", "crt", "nearest", "integer", "fsr" };
+static hle_menu_item_t g_scales[] = {
+    { "Sharp (crisp pixels, smooth edges)", NULL, PIC_SCALE }, { "Smooth", NULL, PIC_SCALE + 1 }, { "CRT", NULL, PIC_SCALE + 2 },
+    { "Nearest", NULL, PIC_SCALE + 3 }, { "Integer (whole multiples)", NULL, PIC_SCALE + 4 },
+#ifdef __APPLE__
+    { "FSR (smart upscaling)", NULL, PIC_SCALE + 5 },
+#endif
+};
+#define N_SCALES ((int)(sizeof g_scales / sizeof *g_scales))
+#ifdef __APPLE__
+#define KEYS_MENU "Cmd+comma"
+#define KEYS_FULL "Ctrl+Cmd+F"
+#define KEYS_LET_GO "Ctrl+Cmd"
+#else
+#define KEYS_MENU "F10"
+#define KEYS_FULL "F11"
+#define KEYS_LET_GO "Ctrl+Super"
+#endif
+static hle_menu_item_t g_picture[3 + 8 + 2] = {          /* the port's own lines follow (picture_ready) */
+    { "Scaling", "F12", 0, 0, g_scales, N_SCALES }, { "Vivid color", "F9", PIC_VIVID }, { "Full screen", KEYS_FULL, PIC_FULL },
+};
+static int g_picture_n = 3;
+static void picture_checks(void) {
+    const char *scale = hle_screen_settings(NULL, &g_picture[2].checked);
+    for (int i = 0; i < N_SCALES; i++) g_scales[i].checked = !strcmp(scale, k_scales[i]);
+    g_picture[1].checked = hle_screen_is_vivid();
+}
+static void picture_chosen(int id) {
+    int bars, full;
+    const char *scale = hle_screen_settings(&bars, &full);
+    if (id == PIC_MENU) {                                /* again: closed */
+        picture_checks();
+        hle_screen_menu(g_picture, hle_screen_menu_open() ? 0 : g_picture_n, picture_chosen);
+    }
+    else if (id >= APPHOST_MENU) { if (apphost->menu_chosen) apphost->menu_chosen(id); }
+    else if (id == PIC_LET_GO) hle_screen_let_go();
+    else if (id == PIC_FULL) hle_screen_fullscreen(!full);
+    else {
+        if (id == PIC_VIVID) hle_screen_vivid(!hle_screen_is_vivid());
+        else hle_screen_scale(scale = k_scales[id - PIC_SCALE]);
+        window_changed(scale, bars, full);
+    }
+}
+static int picture_key(int scancode, int down) {         /* SDL's F9 and F10 */
+    int id = scancode == 66 ? PIC_VIVID : scancode == 67 ? PIC_MENU : 0;
+    if (id && down) picture_chosen(id);
+    return id != 0;
+}
+static void picture_poll(void) {
+#ifdef __APPLE__
+    int id = hle_menubar_picked();
+    if (id) picture_chosen(id);
+#endif
+    if (g_note_until && (int32_t)(hle_ticks_ms() - g_note_until) >= 0) g_note_until = 0, hle_screen_title(apphost->title);
+}
+static void picture_ready(void) {                        /* a port's own hooks, set in its setup, come instead */
+    hle_screen_key_hook = picture_key, hle_screen_poll_hook = picture_poll;
+    for (int i = 0; i < apphost->menu_n && i < 8; i++) g_picture[g_picture_n++] = apphost->menu[i];
+#ifdef __APPLE__
+    hle_menubar("Picture", g_picture, g_picture_n, PIC_MENU, picture_checks);
+#endif
+    /* the popup's alone: whoever gets to the top bar has the mouse free already */
+    g_picture_n++;                                       /* a line between */
+    g_picture[g_picture_n++] = (hle_menu_item_t){ "Let go of the mouse", KEYS_LET_GO, PIC_LET_GO };
+    title_note(KEYS_MENU ": settings", 8000);
 }
 
 static void absolute(const char *in, char *out, size_t n) {
@@ -449,7 +600,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
     g_t0 = now_s();
-    const char *game = "game", *cd = NULL, *data = NULL, *scale = NULL;
+    const char *game = "game", *cd = NULL, *data = NULL, *scale = NULL, *look = NULL;
     int fullscreen = 0, headless = g->console, strict = 0;
     int in_app = bundle_defaults(g, &game, &cd, &data);
     for (int i = 1; i < argc; i++) {
@@ -464,6 +615,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
         else if (!strcmp(a, "--fullscreen")) fullscreen = 1;
         else if (!strcmp(a, "--headless")) headless = 1;
         else if (!strcmp(a, "--scale") && more >= 1) scale = argv[++i];
+        else if (!strcmp(a, "--look") && more >= 1) look = argv[++i];
         else if (!strcmp(a, "--strict")) strict = 1;
         else if (!strcmp(a, "--dry")) g_dry = 1;
         else if (!strcmp(a, "--trace")) win32hle_trace = 1;
@@ -524,19 +676,21 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     if (chdir(apphost_game_dir) != 0) { perror(apphost_game_dir); return 66; }
 
     /* Where the host keeps its own files: the data folder, or beside the program. */
-    char own[1024] = "";
-    if (g_data_dir[0]) snprintf(own, sizeof own, "%s", g_data_dir);
-    else if (hle_exe_path(own, sizeof own)) { char *s = strrchr(own, '/'); if (s) *s = 0; }
-    snprintf(g_crash_log, sizeof g_crash_log, "%s/%s_crash.log", own[0] ? own : ".", g->id ? g->id : "game");
+    char *own = apphost_own_dir;
+    if (g_data_dir[0]) snprintf(own, sizeof apphost_own_dir, "%s", g_data_dir);
+    else if (hle_exe_path(own, sizeof apphost_own_dir)) { char *s = strrchr(own, '/'); if (s) *s = 0; }
+    if (!own[0]) snprintf(own, sizeof apphost_own_dir, ".");
+    snprintf(g_crash_log, sizeof g_crash_log, "%s/%s_crash.log", own, g->id ? g->id : "game");
     /* My Documents and the other user folders, as drive U:, beside the rest it writes. */
     char profile[1100];
-    snprintf(profile, sizeof profile, "%s/User", own[0] ? own : ".");
+    snprintf(profile, sizeof profile, "%s/User", own);
     hle_set_profile(profile);
 
     /* The registry: what the game wrote before, then what its installer would have. */
     static char reg_file[1200];
-    snprintf(reg_file, sizeof reg_file, "%s/%s.registry", own[0] ? own : ".", g->id ? g->id : "game");
+    snprintf(reg_file, sizeof reg_file, "%s/%s.registry", own, g->id ? g->id : "game");
     hle_reg_load(reg_file);
+    snprintf(g_window_file, sizeof g_window_file, "%s/%s.window", own, g->id ? g->id : "game");
     for (const apphost_reg *r = g->registry; r && r->path; r++) {
         char v[1024];
         const char *s = r->value ? r->value : "";
@@ -571,8 +725,9 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     if (g_dry) return g_unanswered ? 1 : 0;
     if (strict && g_unanswered) return 1;
 
+    window_as_left(scale, look, &fullscreen);      /* with no window too: a port's own settings are in it */
     if (hle_screen_open(g->title, fullscreen, headless) != 0) return 69;
-    if (scale && !hle_screen_scale(scale)) fprintf(stderr, "[apphost] --scale %s: unknown\n", scale);
+    if (!headless) picture_ready();
     if (g->setup) g->setup(argc, argv);
 
     pthread_t t;

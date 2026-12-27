@@ -8,6 +8,7 @@
  * FOUND". Both are the game's folder, as the Windows host has them.
  */
 #include "apphost.h"
+#include "mac.h"
 
 static const apphost_reg registry[] = {
     { APPHOST_HKLM, "SOFTWARE\\Pyro\\Commandos\\1.0MP", "DirCd", "$GAME" },
@@ -20,6 +21,7 @@ static const apphost_reg registry[] = {
 static void setup(int argc, char **argv) {
     (void)argc, (void)argv;
     hle_mss_waveout_only = 1;
+    mac_setup();
 }
 
 static const apphost_game game = {
@@ -28,6 +30,7 @@ static const apphost_game game = {
     .exe = "coman_mp.exe",
     .registry = registry,
     .setup = setup,
+    MAC_GAME,
 };
 
 int main(int argc, char **argv) { return apphost_main(&game, argc, argv); }
