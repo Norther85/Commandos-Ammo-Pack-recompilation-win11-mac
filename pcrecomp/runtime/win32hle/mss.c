@@ -289,6 +289,7 @@ typedef struct {
     wavinfo w;
     int16_t *pcm;                                        /* the whole sound, or the stream's piece of it */
     uint32_t frames, cap;
+    uint32_t loop_from, loop_to;                         /* a sample's loop block, in frames; to 0: its end */
     double pos;                                          /* in frames of pcm */
     FILE *f;                                             /* a stream's file, where its .wav starts in it, */
     long base;                                           /* and where in its data it is */
@@ -414,6 +415,21 @@ static int stream_fill(voice_t *v) {
     return v->frames > 0;
 }
 
+/* A byte offset into a sample's data, as Miles counts, in the frames it was decoded to. */
+static uint32_t frame_at(const voice_t *v, uint32_t off) {
+    uint32_t align = (uint32_t)v->w.align, ch = (uint32_t)v->w.channels, n;
+    if (!align) return 0;                                /* no sound in it yet */
+    n = off / align;
+    if (v->w.tag != 1)                                   /* IMA ADPCM: whole blocks, and a part of one */
+        n = n * (uint32_t)v->w.spb + (off % align > 4 * ch ? (off % align - 4 * ch) * 2 / ch : 0);
+    return n < v->frames ? n : v->frames;
+}
+/* Where this pass of a voice ends: at its loop block's end while it has to go round again. */
+static uint32_t pass_end(const voice_t *v) {
+    int again = v->loops == 0 || v->played + 1 < v->loops;
+    return again && v->loop_to && v->loop_to < v->frames ? v->loop_to : v->frames;
+}
+
 /* Mix one voice into acc (n stereo frames at MSS_RATE). */
 static void mix_voice(voice_t *v, float *acc, int n) {
     double step = (double)v->w.rate / MSS_RATE;
@@ -421,14 +437,16 @@ static void mix_voice(voice_t *v, float *acc, int n) {
     float gl = g * (v->pan <= 64 ? 1.0f : (127.0f - (float)v->pan) / 63.0f);
     float gr = g * (v->pan >= 64 ? 1.0f : (float)v->pan / 64.0f);
     int ch = v->w.channels;
+    uint32_t end = pass_end(v);
     for (int i = 0; i < n; i++) {
-        while (v->pos >= v->frames) {
-            double over = v->pos - v->frames;
-            if (v->stream && stream_fill(v)) { v->pos = over; continue; }   /* the file's next piece */
+        while (v->pos >= end) {
+            double over = v->pos - end;
+            if (v->stream && stream_fill(v)) { v->pos = over, end = pass_end(v); continue; }   /* the file's next piece */
             v->played++;                                 /* the end: again (loop count 0 is for ever), or done */
             if (!v->frames || (v->loops != 0 && v->played >= v->loops)) { set_status(v, SMP_DONE); return; }
-            v->pos = 0;
+            v->pos = v->loop_from;
             if (v->stream) { v->data_pos = 0, v->frames = 0; if (!stream_fill(v)) { set_status(v, SMP_DONE); return; } }
+            end = pass_end(v);
         }
         uint32_t f0 = (uint32_t)v->pos, f1 = f0 + 1 < v->frames ? f0 + 1 : f0;
         float k = (float)(v->pos - f0);
@@ -547,7 +565,7 @@ static void d_release_sample_handle(void) {
 static void d_init_sample(void) {                        /* the defaults: stopped, full volume, the middle, once */
     pthread_mutex_lock(&g_mss);
     voice_t *v = voice_of(A32(0));
-    if (v) set_status(v, SMP_DONE), v->volume = 127, v->pan = 64, v->loops = 1, v->frames = 0, v->pos = 0;
+    if (v) set_status(v, SMP_DONE), v->volume = 127, v->pan = 64, v->loops = 1, v->frames = 0, v->pos = 0, v->loop_from = v->loop_to = 0;
     pthread_mutex_unlock(&g_mss);
     RETV(1);
 }
@@ -563,7 +581,7 @@ static void d_set_sample_file(void) {                    /* (sample, image, bloc
         voice_t *v = voice_of(A32(0));
         if (v && pcm) {
             free(v->pcm);
-            v->pcm = pcm, v->cap = room, v->frames = frames, v->w = w, v->pos = 0;
+            v->pcm = pcm, v->cap = room, v->frames = frames, v->w = w, v->pos = 0, v->loop_from = v->loop_to = 0;
             set_status(v, SMP_DONE);
             pcm = NULL;
         } else ok = 0;
@@ -579,12 +597,28 @@ static void d_set_sample_file(void) {                    /* (sample, image, bloc
 static void d_set_sample_volume(void) { pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); if (v) v->volume = (int)A32(1) < 0 ? 0 : (int)A32(1) > 127 ? 127 : (int)A32(1); pthread_mutex_unlock(&g_mss); RETV(2); }
 static void d_set_sample_pan(void) { pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); if (v) v->pan = (int)A32(1) < 0 ? 0 : (int)A32(1) > 127 ? 127 : (int)A32(1); pthread_mutex_unlock(&g_mss); RETV(2); }
 static void d_set_sample_loop_count(void) { pthread_mutex_lock(&g_mss); voice_t *v = voice_of(A32(0)); if (v) v->loops = (int)A32(1); pthread_mutex_unlock(&g_mss); RETV(2); }
-static void d_start_sample(void) {
+/* (sample, from, to): the part a loop count goes round, in bytes of the data; to -1 is its end */
+static void d_set_sample_loop_block(void) {
     pthread_mutex_lock(&g_mss);
     voice_t *v = voice_of(A32(0));
-    if (v) v->pos = 0, v->played = 0, set_status(v, v->frames ? SMP_PLAYING : SMP_DONE);
+    if (v) {
+        v->loop_from = frame_at(v, A32(1)), v->loop_to = A32(2) == 0xFFFFFFFFu ? 0 : frame_at(v, A32(2));
+        if (v->loop_from >= (v->loop_to ? v->loop_to : v->frames)) v->loop_from = v->loop_to = 0;   /* nothing in it */
+    }
     pthread_mutex_unlock(&g_mss);
-    RETV(1);
+    RETV(3);
+}
+static void start_sample(uint32_t h, uint32_t off) {
+    pthread_mutex_lock(&g_mss);
+    voice_t *v = voice_of(h);
+    if (v) v->pos = frame_at(v, off), v->played = 0, set_status(v, v->frames ? SMP_PLAYING : SMP_DONE);
+    pthread_mutex_unlock(&g_mss);
+}
+static void d_start_sample(void) { start_sample(A32(0), 0); RETV(1); }
+static void d_start_sample_at(void) {                    /* (sample, the byte of its data to start from) */
+    TRACE("AIL_start_sample_at(%08X, %u)\n", A32(0), A32(1));
+    start_sample(A32(0), A32(1));
+    RETV(2);
 }
 static void d_end_sample(void) {
     pthread_mutex_lock(&g_mss);
@@ -728,6 +762,7 @@ const win32hle_shim win32hle_mss[] = {
     { "_AIL_init_sample@4", d_init_sample }, { "_AIL_set_sample_file@12", d_set_sample_file },
     { "_AIL_set_sample_volume@8", d_set_sample_volume }, { "_AIL_set_sample_pan@8", d_set_sample_pan },
     { "_AIL_set_sample_loop_count@8", d_set_sample_loop_count }, { "_AIL_start_sample@4", d_start_sample },
+    { "_AIL_set_sample_loop_block@12", d_set_sample_loop_block }, { "_AIL_start_sample_at@8", d_start_sample_at },
     { "_AIL_end_sample@4", d_end_sample }, { "_AIL_sample_status@4", d_sample_status },
     { "_AIL_open_stream@12", d_open_stream }, { "_AIL_close_stream@4", d_close_stream },
     { "_AIL_start_stream@4", d_start_stream }, { "_AIL_pause_stream@8", d_pause_stream },

@@ -1,9 +1,9 @@
 #!/bin/bash
 # build-mac.sh: the Commandos Ammo Pack as Mac apps, built on this Mac from your
 # own copy of the games: Behind Enemy Lines (bel) and Beyond the Call of Duty
-# (btcod), both or either. It checks what the Mac needs and says how to get
-# anything missing, then recompiles each game's exe to C, builds that and makes
-# the app.
+# (btcod), both or either, and the network server that comes with them. It
+# checks what the Mac needs and says how to get anything missing, then recompiles
+# each game's exe to C, builds that and makes the app.
 #
 #   ./build-mac.sh        every game it finds: GOG's offline installers (the
 #                         Windows ones, setup_commandos_*.exe with any -1.bin)
@@ -31,6 +31,9 @@ CODE=$ROOT/commandos-recomp
 VENV=$ROOT/pcrecomp/.venv
 VPY=$VENV/bin/python
 MACPORT=$ROOT/pcrecomp/tools/macport/macport.py
+SERVER=$CODE/server
+SRVDIR="$SERVER/build-mac/Commandos Server"
+SRV_SHA=c0f09cdd3aa9c6a5f0ca4bc43c1b2696f6fbb6911e26a0ec26de5f3d93416476   # in both of GOG's releases
 
 # What is a game's own: its exe and data, the release this is tested with (by
 # sha256), and the 1998 CDs, where saving does not work.
@@ -38,12 +41,12 @@ CD_SHAS=''
 pick_game() {
   G=$1
   case $G in
-    bel) NAME='Behind Enemy Lines' EXENAME=comandos.exe DATNAME=wargame.dir GEN=Comandos
+    bel) NAME='Behind Enemy Lines' EXENAME=comandos.exe DATNAME=wargame.dir GEN=Comandos TARGET=commandos
          SETUP='setup_commandos_-_behind_enemy_lines_*.exe'
          GOG_SHA=349fab97a81f0e1403adaac410d38a08b0bb92f8399405715e6e0c640a2d0dd7
          CD_SHAS='d4d0c4d62726e80a58607a169423bbb836c19e68b75052c6981824969f02c633
 1c175899c022de70710c34bc6300f46097fb60145a96dca89593d2123a3a2b4a' ;;
-    btcod) NAME='Beyond the Call of Duty' EXENAME=coman_mp.exe DATNAME=war_mp.dir GEN=coman_mp
+    btcod) NAME='Beyond the Call of Duty' EXENAME=coman_mp.exe DATNAME=war_mp.dir GEN=coman_mp TARGET=commandos_mp
          SETUP='setup_commandos_-_beyond_the_call_of_duty_*.exe'
          GOG_SHA=513df4d9d5e165fd57d295d3c137bacbb00fc344eca472ba4ef627c89b776367 ;;
     *) echo "--game bel or btcod, not $G" >&2; exit 1 ;;
@@ -137,6 +140,10 @@ if [ -z "$GIVEN" ]; then
     for g in $found; do
       /bin/bash "$0" --game "$g" ${ARGS[@]+"${ARGS[@]}"} || exit 1
     done
+    [ "$CHECK" = 0 ] || exit 0
+    step "Everything is built"
+    for g in $found; do pick_game "$g"; echo "  $APP"; done
+    [ ! -d "$SRVDIR" ] || echo "  $SRVDIR"
     exit 0
   else
     fail "No game yet. Put GOG's offline installers (setup_commandos_*.exe, with any -1.bin) in cd/, or name one: $0 --help"
@@ -384,38 +391,108 @@ if ! venv_ok; then
 fi
 
 # ---------------------------------------------------------------- the C
-step "Recompiling $EXENAME to C"
-STAMP=$PROJ/work/lift.stamp               # the exe and the recompiler the C was made with
+# What the C is made with, besides the exe: these tools and the toolkit's.
 lifter_sum() {
   {
-    cat "$CODE/run_lift.py" "$CODE/extra-entries.json" "$CODE"/tools/*.py
+    cat "$CODE/run_lift.py" "$CODE/extra-entries.json" "$CODE"/tools/{games,rebase,catalog}.py
     find "$ROOT/pcrecomp/tools" -name '*.py' ! -path '*/macport/*' ! -path '*/__pycache__/*' |
       LC_ALL=C sort | while IFS= read -r f; do cat "$f"; done
   } | shasum -a 256 | awk '{print $1}'
 }
-WANT="$SHA $(lifter_sum)"
-if [ "$RELIFT" = 0 ] && [ -d "$PROJ/src/recomp/gen/$GEN" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$WANT" ]; then
-  ok "the C is up to date with this $EXENAME (--relift makes it again)"
-else
-  echo "  about two minutes"
-  rm -f "$STAMP"
-  t0=$SECONDS
-  (cd "$CODE" && export COMMANDOS_GAME="$G" && "$VPY" -I tools/rebase.py && "$VPY" -I tools/catalog.py --force && "$VPY" -I run_lift.py) ||
+# Recompile $1 (bel, btcod or server), whose exe is $2 with sha256 $3 and whose C
+# goes to gen/$4, unless its C is up to date; $5 says how long it takes. The
+# record is this script's own (lift-mac.stamp): build.ps1 keeps lift.stamp, and a
+# Mac and a PC can work in one shared folder.
+recompile() {
+  local dir=$CODE/$1 stamp=$CODE/$1/work/lift-mac.stamp want t0=$SECONDS
+  want="$3 $(lifter_sum)"
+  if [ "$RELIFT" = 0 ] && [ -d "$dir/src/recomp/gen/$4" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then
+    ok "the C is up to date with this $2 (--relift makes it again)"
+    return 0
+  fi
+  echo "  $5"
+  mkdir -p "$dir/work" && rm -f "$stamp"
+  (cd "$CODE" && export COMMANDOS_GAME="$1" && "$VPY" -I tools/rebase.py && "$VPY" -I tools/catalog.py --force && "$VPY" -I run_lift.py) ||
     fail "recompiling failed: see above"
-  printf '%s\n' "$WANT" > "$STAMP"
-  ok "the C, in $REL/src/recomp/gen ($((SECONDS - t0)) s)"
-fi
+  printf '%s\n' "$want" > "$stamp"
+  ok "the C, in commandos-recomp/$1/src/recomp/gen ($((SECONDS - t0)) s)"
+}
+step "Recompiling $EXENAME to C"
+recompile "$G" "$EXENAME" "$SHA" "$GEN" "about two minutes"
 
 # ---------------------------------------------------------------- the build and the app
 step "Building (about a minute the first time)"
 "$VPY" -I "$MACPORT" build "$PROJ" || fail "the build failed: see above"
 
+# The app holds a copy of the game, and copying and signing it takes minutes on a
+# network folder: it is made again only for another program, exe or game folder.
 step "Making the app"
-"$VPY" -I "$MACPORT" app "$PROJ" || fail "making the app failed: see above"
+MADE=$PROJ/build-mac/app.stamp
+want="$(cat "$PROJ/work/lift-mac.stamp") $(stat -f '%m %z' "$PROJ/build-mac/$TARGET") $(shasum -a 256 "$MACPORT" | awk '{print $1}') $(readlink "$GAME") $(cat "$MARK" 2>/dev/null)"
+if [ "$RELIFT" = 0 ] && [ -x "$APP/Contents/MacOS/$TARGET" ] && [ "$(cat "$MADE" 2>/dev/null)" = "$want" ]; then
+  ok "the app is up to date (delete it to have it made again)"
+else
+  rm -f "$MADE"
+  "$VPY" -I "$MACPORT" app "$PROJ" || fail "making the app failed: see above"
+  printf '%s\n' "$want" > "$MADE"
+fi
 
 if [ "$SMOKE" = 1 ]; then
   step "A short test run, no window"
   "$VPY" -I "$MACPORT" smoke "$PROJ" || fail "the test run failed: see above"
+fi
+
+# ---------------------------------------------------------------- the network server
+# Both games come with the same mpserver.exe, so one is made for both, from the
+# first game that has it. It goes into a folder of its own that works anywhere.
+step "The network server"
+SRVEXE=''
+for g in bel btcod; do
+  if SRVEXE=$(find_in "$CODE/$g/game" mpserver.exe); then break; fi
+done
+if [ -z "$SRVEXE" ]; then
+  note "there is no mpserver.exe in the game's folder, so no server is made (one on a PC works too)"
+else
+  if [ -L "$SERVER/game" ] || [ ! -e "$SERVER/game" ]; then
+    if [ "$(readlink "$SERVER/game")" != "../$g/game" ]; then
+      rm -f "$SERVER/game" && ln -s "../$g/game" "$SERVER/game" || fail "cannot link $SERVER/game to ../$g/game"
+    fi
+  fi
+  sha=$(shasum -a 256 "$SRVEXE" | awk '{print $1}')
+  [ "$sha" = "$SRV_SHA" ] || note "mpserver.exe is not the version this was tested with (sha256 ${sha:0:16}...)"
+  recompile server mpserver.exe "$sha" mpserver "a few seconds"
+  "$VPY" -I "$MACPORT" build "$SERVER" || fail "the server's build failed: see above"
+  rm -rf "$SRVDIR" 2>/dev/null
+  mkdir -p "$SRVDIR/game" && cp "$SERVER/build-mac/mpserver" "$SRVDIR/" && cp "$SRVEXE" "$SRVDIR/game/mpserver.exe" &&
+    cp -R "$SERVER/work/rebased" "$SRVDIR/" && cat > "$SRVDIR/Commandos Server.command" <<'EOF' ||
+#!/bin/bash
+# The Commandos network server: a double-click opens it in Terminal. Players of
+# either game, on Macs and on Windows PCs, connect to this Mac's address.
+cd "$(dirname "$0")" || exit 1
+LOG="$HOME/Library/Logs/Commandos Server.log"
+echo "Commandos network server, on ports 4321 and 4322. Ctrl-C or closing this window ends it."
+./mpserver --game game --rebased rebased 2>"$LOG"
+code=$?
+if [ $code = 255 ]; then
+  echo "It could not start: something on this Mac uses port 4321 or 4322. Is a server running already?"
+elif [ $code != 0 ]; then
+  echo "It ended with code $code. Its log: $LOG"
+fi
+EOF
+    fail "cannot make $SRVDIR: is the server running? Close it and try again"
+  chmod +x "$SRVDIR/Commandos Server.command"
+  ok "$SRVDIR"
+  if [ "$SMOKE" = 1 ]; then
+    (cd "$SRVDIR" && exec ./mpserver --game game --rebased rebased >/dev/null 2>&1) &
+    pid=$! up=0
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      sleep 0.5
+      if [ "$(lsof -nP -a -p $pid -iTCP -sTCP:LISTEN 2>/dev/null | grep -c ':432[12] ')" = 2 ]; then up=1; break; fi
+    done
+    kill $pid 2>/dev/null; wait $pid 2>/dev/null
+    [ $up = 1 ] || fail "the server did not open ports 4321 and 4322 (is another one running?)"
+    ok "it starts and listens on ports 4321 and 4322"
+  fi
 fi
 
 step "Done"
@@ -428,3 +505,10 @@ cat <<EOF
             Ctrl+Cmd lets go of the mouse
   Saves:    $DATA
 EOF
+if [ -n "$SRVEXE" ]; then
+  cat <<EOF
+  Network:  ${SRVDIR#"$ROOT/"}
+            has the server: double-click Commandos Server.command, and players
+            connect to this Mac's address. A game asks once for the local network: Allow.
+EOF
+fi

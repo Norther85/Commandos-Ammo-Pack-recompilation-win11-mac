@@ -2,12 +2,16 @@
 
 **Commandos: Behind Enemy Lines** (1998) and its expansion **Commandos: Beyond
 the Call of Duty** (1999), by Pyro Studios / Eidos, **statically recompiled to C**
-to run as native programs on Windows 10/11, with a Mac port. One repository, one
-build script, both games: GOG sells them together as the *Commandos Ammo Pack*.
+to run as native programs on Windows 10/11 and on Macs with Apple silicon. One
+repository, one build script for each system, both games: GOG sells them together
+as the *Commandos Ammo Pack*.
 
 > **No game files are included, and none are downloaded for you.** You need your
 > own copy. The recompiled C is generated on your machine from your copy, and it
 > stays there: it is gitignored, like the games themselves.
+
+**To play:** [build and play on Windows](#build-and-play-on-windows), or
+[on a Mac](#build-and-play-on-a-mac). One script does the work.
 
 | Main menu | In game |
 |---|---|
@@ -24,35 +28,55 @@ build script, both games: GOG sells them together as the *Commandos Ammo Pack*.
 | Window and full screen | Yes | Yes |
 | Saving and loading | Yes | Yes |
 | Network game, Windows to Windows | Yes: two players in a mission, on one PC | Yes: two players in a mission, on one PC |
-| Network game with or between Macs | Not tested | Not tested |
-| Mac (Apple silicon) | Worked in [the earlier repository](https://github.com/Norther85/Commandos-BEL-recompile-win11-mac); not rebuilt from this one yet | Written, never run |
+| Mac build (Apple silicon) | Yes | Yes |
+| Network game, Mac to Mac | Yes: two players in a mission, on one Mac | Yes: two players in a mission, on one Mac |
+| Network game, Windows with Mac | Yes, with the Windows program in CrossOver on the same Mac | Yes, with the Windows program in CrossOver on the same Mac |
 
-Neither game has been played from start to finish. Findings and what is next are
-in [docs/plan.md](docs/plan.md).
+Menus, videos, windows and saves were checked on Windows. On a Mac both games start
+their first mission and have been played in network missions; saving there is not
+tested yet. No network game has been tried between two computers yet, and neither
+game has been played from start to finish. Findings and what is next are in
+[docs/plan.md](docs/plan.md).
 
-## Which version of the games
+## What you need
 
-GOG's releases, either or both:
+Your own copy of either game, or both, from GOG: the offline installers for Windows,
+on a Mac too. Keep all files of an installer together.
 
 | Game | Installer | Exe |
 |---|---|---|
 | Behind Enemy Lines | `setup_commandos_-_behind_enemy_lines_1.1_(23145).exe` and its `-1.bin` | `comandos.exe` |
 | Beyond the Call of Duty | `setup_commandos_-_beyond_the_call_of_duty_1.1_(23150).exe` | `coman_mp.exe` |
 
-## Build on Windows
+## Build and play on Windows
 
-1. Put the installers in `cd\` (or have the games installed from GOG).
-2. Double-click `build.cmd`, or in PowerShell:
+For Windows 10 or 11, with about 4 GB free.
 
-```powershell
-.\build.ps1
-```
+1. **Get this project.** On its GitHub page choose **Code**, then **Download ZIP**, and
+   unpack it. Or, with git:
 
-It checks what it needs, unpacks the installers without running them, recompiles
-and builds each game, checks the programs, and puts shortcuts on the desktop and
-in the Start menu. Later runs redo only what has changed. It needs about 4 GB free,
-Python 3.10+ with `pefile` and `capstone`, Visual Studio 2022 or its free Build
-Tools with C++, and innoextract; `-InstallMissing` gets what is missing.
+   ```powershell
+   git clone https://github.com/Norther85/Commandos-Ammo-Pack-recompilation-win11-mac.git
+   ```
+
+2. **Give it your games.** In the project's folder make a folder named `cd` and put the
+   installers in it. If the games are already installed from GOG on this PC, you can
+   skip this step.
+3. **Build.** Double-click `build.cmd`. If something is missing, it says what. To have
+   it installed for you, open PowerShell in the project's folder and run:
+
+   ```powershell
+   .\build.cmd -InstallMissing
+   ```
+
+4. **Play.** Start **Commandos - Behind Enemy Lines (recompiled)** or **Commandos -
+   Beyond the Call of Duty (recompiled)** from the desktop or the Start menu. The games
+   run from the project's folder, so keep it.
+
+The script unpacks the installers without running them, recompiles and builds each
+game, and checks the programs. It needs Python 3.10+ with `pefile` and `capstone`,
+Visual Studio 2022 or its free Build Tools with C++, and innoextract. Later runs redo
+only what has changed. Options go after `.\build.cmd`:
 
 | Option | Effect |
 |---|---|
@@ -67,20 +91,47 @@ Tools with C++, and innoextract; `-InstallMissing` gets what is missing.
 
 Your GOG installs are not changed.
 
-## Build on a Mac
+## Build and play on a Mac
 
-For Apple silicon, with the same two Windows installers in `cd/`:
+For Macs with Apple silicon, with about 4 GB free. Tested on an M4 with macOS 26.
 
-```bash
-./build-mac.sh
-```
+1. **Get this project.** In Terminal:
 
-It says what is missing and offers to install it with Homebrew, then makes an app
-for each game in `commandos-recomp/<game>/build-mac/`. `./build-mac.sh --help` lists
-the options. This version of the script, for two games, has not been run on a Mac
-yet.
+   ```bash
+   git clone https://github.com/Norther85/Commandos-Ammo-Pack-recompilation-win11-mac.git
+   cd Commandos-Ammo-Pack-recompilation-win11-mac
+   ```
 
-## Play
+   If macOS asks to install the command line developer tools first, let it, then run
+   these again.
+2. **Give it your games.** Make a folder named `cd`, and put the installers (the Windows
+   ones) in the window that opens:
+
+   ```bash
+   mkdir cd
+   open cd
+   ```
+
+3. **Build.** The first time takes about 15 minutes; later runs redo only what has changed.
+
+   ```bash
+   ./build-mac.sh
+   ```
+
+   It needs [Homebrew](https://brew.sh), and offers to install the rest of what is
+   missing with it.
+4. **Play.** Double-click the app. The game is inside it, so you can move it to
+   Applications. It uses Homebrew's SDL2 and ffmpeg: keep those installed.
+   - **Commandos - Behind Enemy Lines** is in `commandos-recomp/bel/build-mac/`
+   - **Commandos - Beyond the Call of Duty** is in `commandos-recomp/btcod/build-mac/`
+
+The script also makes the server for network games (below). `./build-mac.sh --help`
+lists its options.
+
+## Keys, menus and saves
+
+In the menus the first click selects an entry and the second opens it; Enter opens the
+selected one. Esc skips a video.
 
 | Key | Effect |
 |---|---|
@@ -89,19 +140,28 @@ yet.
 | **F10** | Window settings |
 | **F9** | Colour |
 
+On a Mac: F11 or Option+Return, F12 (hold fn if your keyboard needs it), and Ctrl+Cmd
+to let go of the mouse.
+
 Saves and settings are where the original keeps them:
 `Documents\Pyro Studios\Commandos\OUTPUT`, and
-`Documents\Pyro Studios\CommandosMissionPack\OUTPUT` for the expansion.
+`Documents\Pyro Studios\CommandosMissionPack\OUTPUT` for the expansion. On a Mac they
+are in `~/Library/Application Support/Commandos - Behind Enemy Lines` and
+`~/Library/Application Support/Commandos - Beyond the Call of Duty`.
 
-### Network game
+## Network game
 
-1. On one PC, run `mpserver.exe` from the game's folder
-   (`commandos-recomp\bel\game` or `commandos-recomp\btcod\game`). It is the game's
-   own server, it is the same for both games, and it shows its address. It listens
-   on TCP ports 4321 and 4322: allow it through the firewall for other PCs to join.
+1. On one computer, start the server. It is the games' own, the same for both, and
+   it shows its address. It listens on TCP ports 4321 and 4322: allow it through the
+   firewall for other computers to join.
+   - On a PC: `mpserver.exe` in the game's folder (`commandos-recomp\bel\game` or
+     `commandos-recomp\btcod\game`).
+   - On a Mac: `Commandos Server.command` in
+     `commandos-recomp/server/build-mac/Commandos Server/`. The folder can be moved.
 2. Each player: **New Game / Multiplayer Game**, a name and the server's address,
    then **Connect to Game Server**. The first to connect is the host and picks the
-   mission. Up to six can play; all need the same game.
+   mission. Up to six can play, on Windows and on Macs together; all need the same
+   game. If macOS asks whether the game may use the local network, choose Allow.
 
 ## Options of the programs
 
@@ -124,6 +184,7 @@ build-mac.sh           everything on a Mac
 pcrecomp/              the recompiler toolkit and its runtimes
 commandos-recomp/      tools and the Windows host, shared by both games
   bel/, btcod/         what is each game's own, and what is generated for it
+  server/              the network server, built for Macs only
 docs/                  plan and findings, and a comparison of the two exes
 cd/, extract/          your installers and the unpacked games (gitignored)
 ```

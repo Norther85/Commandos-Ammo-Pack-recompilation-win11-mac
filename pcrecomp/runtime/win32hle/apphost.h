@@ -53,6 +53,7 @@ typedef struct apphost_game {
      * (0: not its own). */
     int (*option)(int argc, char **argv, int i);
     const char *usage;          /* a line on the port's own options, or NULL */
+    int console;                /* a console program: no window, its text on the terminal */
 } apphost_game;
 
 int apphost_main(const apphost_game *game, int argc, char **argv);

@@ -713,6 +713,11 @@ def cmd_app(a):
     }
     if icon:
         info['CFBundleIconFile'] = g['target'] + '.icns'
+    with open(os.path.join(game, g['exe']), 'rb') as f:
+        if re.search(rb'(?i)ws(ock|2_)32\.dll', f.read()):
+            # a game with network play: since macOS 15 an app opened from the Finder
+            # asks before it reaches the local network, and shows this as the reason
+            info['NSLocalNetworkUsageDescription'] = 'For network games with other players.'
     with open(os.path.join(app, 'Contents', 'Info.plist'), 'wb') as f:
         plistlib.dump(info, f)
     signed = subprocess.run(['codesign', '--force', '--sign', '-', app], capture_output=True, text=True)

@@ -1,9 +1,19 @@
 {
   "game": "game",
   "smoke": {
-    "seconds": 45,
-    "shots": [8, 25, 42],
-    "input": ["--key", "3", "esc"],
-    "why": "Esc skips the intro movie. Not run on a Mac yet: the Windows build shows the menu at 8 s and, left alone, goes into a mission by itself."
+    "seconds": 70,
+    "shots": [28, 50, 67],
+    "input": ["--key", "4", "esc",
+              "--key", "9", "esc",
+              "--key", "14", "esc",
+              "--key", "19", "esc",
+              "--key", "23", "esc",
+              "--key", "26", "esc",
+              "--click", "30", "316", "160",
+              "--key", "34", "enter",
+              "--key", "39", "enter",
+              "--key", "45", "esc",
+              "--key", "52", "esc"],
+    "why": "Esc skips the intro movies, which come between 3 s and 20 s after the start, as fast as the drive is; it does nothing in the menu. The click is NEW GAME, Enter takes single player and then the easy skill; Esc skips the movie, then the briefing. 28 s: the menu, 50 s: the briefing, 67 s: the first mission."
   }
 }

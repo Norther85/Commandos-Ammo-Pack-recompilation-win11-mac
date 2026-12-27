@@ -16,8 +16,10 @@
     }
   ],
   "targets": [
-    "Windows"
+    "Windows",
+    "macOS"
   ],
+  "previously": "https://github.com/Norther85/Commandos-BEL-recompile-win11-mac",
   "toolchain": "Pcrecomp",
   "approach": "Static x86-to-C recompilation of both games' exes, with one shared native host",
   "maintainers": [
@@ -26,5 +28,5 @@
       "link": "https://github.com/Norther85"
     }
   ],
-  "notes": "Commandos: Behind Enemy Lines and Beyond the Call of Duty in one project. Both recompile to C with 0 lift errors and build on Windows. Behind Enemy Lines is played into the first missions, and two-player network games work in both, between two copies on one Windows PC. Neither game is played from start to finish. The Mac port of this combined version is not tested yet."
+  "notes": "Commandos: Behind Enemy Lines and Beyond the Call of Duty in one project. Both recompile to C with 0 lift errors and build on Windows and on Macs with Apple silicon. Behind Enemy Lines is played into the first missions. Two-player network games work in both, so far with both players on one computer: Windows with Windows, Mac with Mac, and the Windows program (in CrossOver) with the Mac one. The games' network server is built for the Mac too. Neither game is played from start to finish."
 }

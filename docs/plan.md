@@ -6,8 +6,8 @@ two of them.
 
 ## State, 2026-12-27
 
-- **Both games are in this repository.** BEL came from
-  https://github.com/Norther85/Commandos-BEL-recompile-win11-mac (`10b87f8`).
+- **Both games are in this repository.** BEL had one of its own before
+  (Commandos-BEL-recompile-win11-mac, last commit `10b87f8`), which this one replaces.
 - **Both lift and build with `build.ps1`.** BEL 39,780 functions, BCD 24,113; 0 lift
   errors. Unimplemented: `fnstenv`/`fldenv` 2 each in both, `iretd` 1 in BEL. Dry runs
   bind every import. (Checked by script, on games already unpacked; the unpacking
@@ -17,6 +17,28 @@ two of them.
   normal exit.
 - **BCD network game, Windows to Windows: works.** Same setup, played by the user by hand.
   The first test crashed (below); after the fix, no crash.
+- **The Mac build: works,** for both games and the network server, with one
+  `./build-mac.sh` (a script, 2026-12-27, M4, macOS 26.5.1): the same number of functions
+  as on Windows, 0 lift errors, every import bound. Its test runs, with no window, go from
+  the menu into the first mission of both games. Both apps were started as well: BEL's to
+  its first mission, BCD's to its menus.
+- **Network games with Macs: work,** so far on one Mac. "Windows" here is the PC's own
+  `commandos.exe` and `commandos_mp.exe`, run in CrossOver 26.2 on that Mac. Who saw it
+  (2026-12-27):
+
+  | | on the Mac's server | on the original server, in CrossOver |
+  |---|---|---|
+  | BEL, Mac with Mac | the user, by hand | not tried |
+  | BCD, Mac with Mac | the user, by hand | not tried |
+  | BEL, Windows with Mac | a script: an order shown on both screens | the user |
+  | BCD, Windows with Mac | the user, by hand | the user, by hand |
+
+  In the script's own run of BEL on the original server both screens showed the same lobby
+  and mission, but 7 s after the order the Windows player's commando had not set off; on the
+  Mac's server it had. Seen once and not looked into.
+- **In the menus** a first click selects an entry and a second one opens it; Enter opens the
+  selected one. It looked like a fault of the Mac's mouse, but the Windows program does the
+  same, click for click (BEL, the two side by side).
 
 - **BCD single player:** the user played it by hand for about two minutes and says the game and its videos work.
   The log shows mission `MAPA0001`, full screen and window, the scalings, no fault, a normal
@@ -28,12 +50,13 @@ two of them.
 
 ## Next
 
-1. On a Mac: run `build-mac.sh` for both games; `btcod/mac/port.c` has never been
-   compiled. Then Mac to Mac.
-2. Mac to Windows and Windows to Mac, on two computers.
+1. A PC and a Mac in one game, with the server on either. The PC's firewall has to let
+   in TCP 4321 and 4322.
+2. On a Mac, by hand: save and load, and the sound effects in a BCD mission (it starts
+   every one through `_AIL_start_sample_at@8`, new in `mss.c`).
 3. BCD by hand: a mission start to finish, and a save loaded after a restart.
 
-Not checked: two PCs (so far one PC over its own address), more than two players,
+Not checked: two computers (so far one, over its own address), more than two players,
 `--classic`, CD music.
 
 ## Network
@@ -44,13 +67,31 @@ for it). They also look for `MPLAYER.DLL`, the closed Mplayer internet service.
 
 - `mpserver.exe` (sha256 `c0f09cdd...`, "tcpserver.exe") is the same file in both
   games. It listens on TCP **4321 and 4322**, on every address, and relays between
-  the players. On Windows it runs as it is. A Mac can join a server on a PC; to be the
-  server a Mac needs it lifted too, or a server written from its protocol.
+  the players. On Windows it runs as it is. For Macs it is lifted like the games (below).
 - A routine that connects to port 139 is in both games and the server (BEL
   `0x0049D4E0`, server `0x004024E0`). Nothing calls it or points to it: dead code.
 - The player's log had `Algo Raro ha pasado en llredcskt en LLRecive...` ("something
   odd happened") once, for player 2. It is the game's own message, and the game went on.
 - The Mac's `win32hle/wsock32.c` has a shim for each of the 18. `HLE_NETTRACE` traces.
+- The games connect at BEL `0x0049D1A6`, `0x0049D577`, `0x0049D8EB` and BCD `0x004C3EA6`,
+  `0x004C41D7`, `0x004C448B`, and `select` at BEL `0x0049B975`, `0x0049C0A6` and BCD
+  `0x004C2B25`, `0x004C3106`. Neither calls `WSAGetLastError`.
+
+### The server on a Mac (`server/`)
+
+`COMMANDOS_GAME=server` lifts `mpserver.exe` (577 functions, 0 lift errors) and
+`server/mac/port.c` hosts it as a console program. `build-mac.sh` puts it in
+`Commandos Server/`, with a file to double-click. How it works:
+
+- `0x00401020` is main. `0x00405940` starts three threads with `_beginthread` (`0x004076F0`):
+  joining (`0x00406820`: `accept` in `0x00402D10`, a player added in `0x00406620`), messages
+  (`0x004068F0`: `select`, 5 s at most; it suspends itself while nobody is there), and pings
+  and time-outs (`0x00406BF0`, every 3 s).
+- A packet begins with its length, 4 bytes; `0x00401950` reads it (`FIONREAD`, then `recv`).
+  Both sockets have `TCP_NODELAY`. A second server on the same ports ends with -1.
+- Three faults of `wsock32.c` showed with it, all fixed: a thread waiting in `accept` kept
+  every other thread from running, so nobody who joined was answered; it printed 127.0.0.1 or
+  a VPN's address for the players to type; and stopped, it could not start again for 30 s.
 
 ## Fixed: a crash when the game makes its screen again (2026-12-27)
 
@@ -68,7 +109,8 @@ the fix, was played over the network again too: no crash, a normal exit in both 
 programs are `<game>/build/before-fix.exe`, the logs `btcod/work/crash-2026-12-27/`.
 
 Still open in the tests' tooling: on the hidden desktop `players.py`'s pointer reaches the
-menu (the entry lights up), but its clicks do nothing and keys do not skip videos.
+menu (the entry lights up), but its clicks do nothing and keys do not skip videos. (One
+click only selects an entry, see above: a second one was not tried there.)
 
 ## The merge
 
@@ -89,8 +131,22 @@ Journey's: 48 files changed, 5 conflicts, in `win32hle/gdidc.c`, `kernel32_crt.c
 `user32.c`. Kept from BEL: the double-click code, `accept` in `wsock32.c`, the Mac app
 host and `tools/macport/`. From The Longest Journey: wide text and code page 1250.
 Fixed here: `native32.c`, the freed stand-in (above).
-The Windows runtime is compiled and used here; the merged `win32hle` has not been
-compiled on any system yet. The merge also has to go back to the other projects.
+The Windows runtime and the merged `win32hle` are both compiled and used here. The merge
+also has to go back to the other projects, and so do these, made on the Mac on 2026-12-27:
+
+- `win32hle/wsock32.c`: `accept`, `connect` and a full `send` give the machine to the other
+  guest threads while they wait; `connect` gives up after 21 s, as Windows does, and says
+  refused or would block; a listening port can be used again at once; the computer's own name
+  gives its local address before a VPN's; `select` reports a closed socket.
+- `win32hle/mss.c`: `_AIL_start_sample_at@8` and `_AIL_set_sample_loop_block@12`. BCD starts
+  every sound effect through the first (`0x0059F522`).
+- `win32hle/apphost.c`: console programs (`.console`), and `--control FILE`, which a test
+  uses to click, type and take pictures in a running game.
+- `tools/macport/macport.py`: an app with network play says why it asks for the local network.
+
+`run_lift.py` is this project's own, but the idea is for all: it now replaces only the C files
+that differ, so a Mac and a PC can share one folder without each lift recompiling everything
+on the other. `build-mac.sh` keeps its record in `work/lift-mac.stamp`, not in `lift.stamp`.
 
 ## History: the expansion's first pass
 

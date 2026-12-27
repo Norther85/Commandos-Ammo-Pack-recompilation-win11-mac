@@ -1,11 +1,14 @@
-"""The two games of the Commandos Ammo Pack: the one table the tools read.
+"""The two games of the Commandos Ammo Pack, and their server: the one table the tools read.
 
 One host (src/runtime/host.c) and one set of tools serve both; what is a
 game's own is here and in its folder: bel/ (Behind Enemy Lines) and btcod/
 (Beyond the Call of Duty). Everything generated stays in that folder too:
 game (a link to the game), work/, src/recomp/gen/, build/, build-mac/.
 
-The game is chosen with COMMANDOS_GAME=bel|btcod.
+server/ is mpserver.exe, the network server that comes with both (the same
+file). Windows runs it as it is; it is recompiled for the Mac only.
+
+The game is chosen with COMMANDOS_GAME=bel|btcod|server.
 """
 import os
 import sys
@@ -34,6 +37,14 @@ GAMES = {
         'known': {'coman_mp.exe': {
             '513df4d9d5e165fd57d295d3c137bacbb00fc344eca472ba4ef627c89b776367':
                 'the GOG release (installer 1.1, build 23150), linked 2009-09-10',
+        }},
+    },
+    'server': {
+        'title': 'Commandos network server',
+        'modules': {'mpserver.exe': 0x00400000},
+        'known': {'mpserver.exe': {
+            'c0f09cdd3aa9c6a5f0ca4bc43c1b2696f6fbb6911e26a0ec26de5f3d93416476':
+                "the server in both of GOG's releases, linked 1998-05-21",
         }},
     },
 }

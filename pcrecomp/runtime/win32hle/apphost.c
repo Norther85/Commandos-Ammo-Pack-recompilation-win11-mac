@@ -6,8 +6,9 @@
  * port's shims and then win32hle's; map and bind the rebased exe; run its
  * entry on this thread. Beside it: a crash report on any fault (the guest
  * address when the fault is in guest memory, the lifted function, the last
- * import, the last indirect calls, a native backtrace), a watchdog, and timed
- * screenshots, keys, clicks and a quit, for a script to drive a run with.
+ * import, the last indirect calls, a native backtrace), a watchdog, and
+ * screenshots, keys, clicks and a quit, for a script to drive a run with: at
+ * set times, or as lines come into a file (--control).
  */
 #define _GNU_SOURCE
 #include <execinfo.h>
@@ -156,6 +157,7 @@ static uint32_t vk_scan(uint32_t vk) {
         { 0x20, 0x39 }, { 0x25, 0x4B }, { 0x26, 0x48 }, { 0x27, 0x4D }, { 0x28, 0x50 },
         { 0x70, 0x3B }, { 0x71, 0x3C }, { 0x72, 0x3D }, { 0x73, 0x3E }, { 0x74, 0x3F }, { 0x75, 0x40 }, { 0x76, 0x41 },
         { 0x77, 0x42 }, { 0x78, 0x43 }, { 0x79, 0x44 }, { 0x7A, 0x57 }, { 0x7B, 0x58 },
+        { 0xBC, 0x33 }, { 0xBD, 0x0C }, { 0xBE, 0x34 }, { 0xBF, 0x35 },      /* , - . / */
     };
     static const char *row1 = "QWERTYUIOP", *row2 = "ASDFGHJKL", *row3 = "ZXCVBNM";
     for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) if (t[i].vk == vk) return t[i].sc;
@@ -181,6 +183,70 @@ static uint32_t parse_vk(const char *s) {
     return (uint32_t)strtoul(s, NULL, 0);
 }
 
+/* What a test does to the game. The waits are the Windows host's
+ * (commandos-recomp/src/runtime/host.c): a game that looks at its input once
+ * a frame, 20 times a second, sees each step. */
+static void test_key(uint32_t vk) {
+    uint32_t sc = vk_scan(vk);
+    mach_enter(); hle_input_key(1, vk, sc); mach_leave();
+    sleep_ms(80);
+    mach_enter(); hle_input_key(0, vk, sc); mach_leave();
+}
+static void test_type(const char *s) {                   /* each letter as its key, unshifted */
+    for (; *s; s++) {
+        static const char chars[] = " ,-./";
+        static const uint8_t vks[] = { 0x20, 0xBC, 0xBD, 0xBE, 0xBF };
+        const char one[2] = { *s, 0 }, *p = strchr(chars, *s);
+        uint32_t vk = p ? vks[p - chars] : (*s >= '0' && *s <= '9') || ((*s | 32) >= 'a' && (*s | 32) <= 'z') ? parse_vk(one) : 0;
+        if (!vk) continue;
+        test_key(vk);
+        sleep_ms(80);
+    }
+}
+static void test_click(int x, int y) {
+    mach_enter(); hle_input_mouse(0x0200, x, y); mach_leave();                             /* WM_MOUSEMOVE */
+    sleep_ms(200);
+    mach_enter(); hle_input_mouse(0x0201, x, y); mach_leave();                             /* WM_LBUTTONDOWN */
+    sleep_ms(120);
+    mach_enter(); hle_input_mouse(0x0202, x, y); mach_leave();                             /* WM_LBUTTONUP */
+}
+static void test_shot(double at, const char *file) {
+    mach_enter();
+    int ok = apphost_frame_bmp(file);
+    mach_leave();
+    fprintf(stderr, "[apphost] %.1f s: %s %s\n", at, ok ? "picture ->" : "no picture yet for", file);
+}
+
+/* --control FILE: a test drives the running game by adding lines to FILE:
+ * "move X Y", "click X Y", "key KEY", "type TEXT", "shot FILE", "quit". */
+static char g_control[1024];
+static void *control_thread(void *arg) {
+    (void)arg;
+    static char line[1100];
+    long pos = 0;
+    for (;; sleep_ms(50)) {
+        struct stat st;
+        int x, y;
+        FILE *f = stat(g_control, &st) == 0 && st.st_size > pos ? fopen(g_control, "rb") : NULL;
+        if (!f) continue;
+        fseek(f, pos, SEEK_SET);
+        while (fgets(line, sizeof line, f) && strchr(line, '\n')) {
+            pos = ftell(f);
+            line[strcspn(line, "\r\n")] = 0;
+            double at = now_s() - g_t0;
+            if (!strncmp(line, "shot ", 5)) { test_shot(at, line + 5); continue; }
+            fprintf(stderr, "[apphost] %.1f s: %s\n", at, line);
+            if (sscanf(line, "click %d %d", &x, &y) == 2) test_click(x, y);
+            else if (sscanf(line, "move %d %d", &x, &y) == 2) { mach_enter(); hle_input_mouse(0x0200, x, y); mach_leave(); }
+            else if (!strncmp(line, "key ", 4)) test_key(parse_vk(line + 4));
+            else if (!strncmp(line, "type ", 5)) test_type(line + 5);
+            else if (!strcmp(line, "quit")) hle_exit(0);
+        }
+        fclose(f);
+    }
+    return NULL;
+}
+
 static int ev_cmp(const void *a, const void *b) {
     double d = ((const event_t *)a)->at - ((const event_t *)b)->at;
     return d < 0 ? -1 : d > 0;
@@ -193,25 +259,14 @@ static void *events_thread(void *arg) {
         sleep_until(e->at);
         switch (e->kind) {
         case EV_SHOT:
-            mach_enter();
-            int ok = apphost_frame_bmp(e->file);
-            mach_leave();
-            fprintf(stderr, "[apphost] %.1f s: %s %s\n", e->at, ok ? "picture ->" : "no picture yet for", e->file);
+            test_shot(e->at, e->file);
             break;
-        case EV_KEY: {
-            uint32_t sc = vk_scan((uint32_t)e->a);
-            mach_enter(); hle_input_key(1, (uint32_t)e->a, sc); mach_leave();
-            sleep_ms(80);
-            mach_enter(); hle_input_key(0, (uint32_t)e->a, sc); mach_leave();
+        case EV_KEY:
+            test_key((uint32_t)e->a);
             fprintf(stderr, "[apphost] %.1f s: key vk 0x%02X\n", e->at, e->a);
             break;
-        }
         case EV_CLICK:
-            mach_enter(); hle_input_mouse(0x0200, e->a, e->b); mach_leave();               /* WM_MOUSEMOVE */
-            sleep_ms(60);
-            mach_enter(); hle_input_mouse(0x0201, e->a, e->b); mach_leave();               /* WM_LBUTTONDOWN */
-            sleep_ms(80);
-            mach_enter(); hle_input_mouse(0x0202, e->a, e->b); mach_leave();               /* WM_LBUTTONUP */
+            test_click(e->a, e->b);
             fprintf(stderr, "[apphost] %.1f s: click %d,%d\n", e->at, e->a, e->b);
             break;
         case EV_QUIT:
@@ -310,7 +365,9 @@ static void usage(const char *prog) {
             "  --shot S FILE     the picture at S seconds, .png or .bmp (repeatable)\n"
             "  --key S KEY       press KEY at S seconds: enter, esc, space, f1, a, 0x0D ... (repeatable)\n"
             "  --click S X Y     click the game's screen at X,Y at S seconds (repeatable)\n"
-            "  --quit S          end the run at S seconds\n%s%s",
+            "  --quit S          end the run at S seconds\n"
+            "  --control FILE    do what is added to FILE, a line each: move X Y, click X Y, key KEY, type TEXT,\n"
+            "                    shot FILE, quit\n%s%s",
             prog, apphost->usage ? apphost->usage : "", apphost->usage ? "\n" : "");
 }
 
@@ -362,7 +419,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     setvbuf(stderr, NULL, _IONBF, 0);
     g_t0 = now_s();
     const char *game = "game", *cd = NULL, *data = NULL, *scale = NULL;
-    int fullscreen = 0, headless = 0, strict = 0;
+    int fullscreen = 0, headless = g->console, strict = 0;
     bundle_defaults(g, &game, &cd, &data);
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -379,6 +436,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
         else if (!strcmp(a, "--strict")) strict = 1;
         else if (!strcmp(a, "--dry")) g_dry = 1;
         else if (!strcmp(a, "--trace")) win32hle_trace = 1;
+        else if (!strcmp(a, "--control") && more >= 1) absolute(argv[++i], g_control, sizeof g_control);
         else if (!strcmp(a, "--watchdog") && more >= 1) g_watchdog_s = (unsigned)strtoul(argv[++i], NULL, 0);
         else if ((!strcmp(a, "--shot") && more >= 2) || (!strcmp(a, "--key") && more >= 2) ||
                  (!strcmp(a, "--click") && more >= 3) || (!strcmp(a, "--quit") && more >= 1)) {
@@ -482,6 +540,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     pthread_t t;
     if (g_watchdog_s) pthread_create(&t, NULL, watchdog_thread, NULL), pthread_detach(t);
     if (g_nev) pthread_create(&t, NULL, events_thread, NULL), pthread_detach(t);
+    if (g_control[0]) pthread_create(&t, NULL, control_thread, NULL), pthread_detach(t);
     fprintf(stderr, "[apphost] entering 0x%08X\n", recomp_host_entry());
     uint32_t code = recomp_host_run();
     fprintf(stderr, "[apphost] the game's entry returned %u\n", code);

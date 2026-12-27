@@ -7,11 +7,15 @@
     py -3 tools/players.py bel do 1 "click 320 240" "wait 2" "shot"
     py -3 tools/players.py bel quit
 
-Each player is the recompiled program on a hidden desktop, muted, with its own
-saves folder (the user's own are not touched). `do` adds the lines to the file
-the program follows (--control): click X Y, key VK, type TEXT; `wait S` waits
-here, and `shot` saves the picture as a PNG and prints its path. Everything is
-in <game>/work/players/. Windows only.
+Each player is the recompiled program with no window (on Windows, on a hidden
+desktop), muted, with its own saves folder (the user's own are not touched).
+`do` adds the lines to the file the program follows (--control): click X Y,
+key VK, type TEXT (on a Mac also move X Y); `wait S` waits here, and `shot`
+saves the picture as a PNG and prints its path. Everything is in
+<game>/work/players/, or players-mac/.
+
+On a Mac it is python3 for py -3, the programs are the ones build-mac.sh makes,
+and the server is mpserver.exe recompiled like the games (server/).
 """
 import os
 import shutil
@@ -23,13 +27,33 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I lea
 os.environ['COMMANDOS_GAME'] = sys.argv[1] if len(sys.argv) > 1 else 'bel'
 from games import GAME, PROJECT, WORK  # noqa: E402
 
-HOST = os.environ.get('PLAYER_EXE') or {'bel': 'commandos.exe', 'btcod': 'commandos_mp.exe'}[GAME]   # another build in <game>/build
+MAC = sys.platform == 'darwin'
+BUILD, EXE = ('build-mac', '') if MAC else ('build', '.exe')
+HOST = os.environ.get('PLAYER_EXE') or {'bel': 'commandos', 'btcod': 'commandos_mp'}[GAME] + EXE   # another build in <game>/build
 BASE = os.path.join(PROJECT, GAME)
-DIR = os.path.join(WORK, 'players')
+DIR = os.path.join(WORK, 'players-mac' if MAC else 'players')
+QUIET = {} if MAC else {'creationflags': 0x08000000}   # CREATE_NO_WINDOW
 
 
 def place(n, name):
     return os.path.join(DIR, str(n), name)
+
+
+def server_command():
+    if not MAC:
+        return [os.path.join(BASE, 'game', 'mpserver.exe')]
+    own = os.path.join(PROJECT, 'server')
+    return [os.path.join(own, BUILD, 'mpserver'), '--game', os.path.join(BASE, 'game'),
+            '--rebased', os.path.join(own, 'work', 'rebased'), '--data', os.path.join(DIR, 'server')]
+
+
+def player_command(n, window):
+    program = os.path.join(BASE, BUILD, HOST)
+    if not MAC:
+        return [program, '--run', '--windowed' if window else '--headless', '--saves', place(n, 'saves'),
+                '--control', place(n, 'control.txt')]
+    return [program, '--game', os.path.join(BASE, 'game'), '--rebased', os.path.join(WORK, 'rebased'),
+            '--data', place(n, 'saves'), '--control', place(n, 'control.txt')] + ([] if window else ['--headless'])
 
 
 def up(count, server, window):
@@ -38,16 +62,14 @@ def up(count, server, window):
     os.makedirs(DIR)
     if server:
         log = open(os.path.join(DIR, 'server.log'), 'wb')
-        procs.append(subprocess.Popen([os.path.join(BASE, 'game', 'mpserver.exe')], cwd=DIR, stdout=log,
-                                      stderr=log, creationflags=subprocess.CREATE_NO_WINDOW))
+        procs.append(subprocess.Popen(server_command(), cwd=DIR, stdout=log, stderr=log, **QUIET))
         time.sleep(1)
     for n in range(1, count + 1):
         os.makedirs(place(n, 'saves'))
         open(place(n, 'control.txt'), 'w').close()
         log = open(place(n, 'log.txt'), 'wb')
-        procs.append(subprocess.Popen(
-            [os.path.join(BASE, 'build', HOST), '--run', '--windowed' if window else '--headless', '--saves', place(n, 'saves'),
-             '--control', place(n, 'control.txt')], stdout=log, stderr=log))
+        env = os.environ if window or not MAC else {**os.environ, 'SDL_AUDIODRIVER': 'dummy'}
+        procs.append(subprocess.Popen(player_command(n, window), stdout=log, stderr=log, env=env))
     print('up:', ' '.join(str(p.pid) for p in procs), flush=True)
     stop = os.path.join(DIR, 'quit')
     t0 = time.time()
@@ -70,6 +92,18 @@ def shot(n):
     while os.path.exists(place(n, f'shot{k}.png')):
         k += 1
     bmp, png = place(n, f'shot{k}.bmp'), place(n, f'shot{k}.png')
+    if MAC:                                     # the Mac program writes PNG itself
+        send(n, 'shot ' + png)
+        size = 0
+        for _ in range(100):
+            time.sleep(0.1)
+            now = os.path.getsize(png) if os.path.exists(png) else 0
+            if now and now == size:
+                print(png)
+                return
+            size = now
+        print(f'player {n}: no picture')
+        return
     send(n, 'shot ' + bmp)
     from PIL import Image
     for _ in range(100):

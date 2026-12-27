@@ -2,13 +2,17 @@
   "game": "game",
   "smoke": {
     "seconds": 66,
-    "shots": [6, 30, 62],
-    "input": ["--key", "3", "esc",
-              "--click", "7", "316", "160",
-              "--key", "12", "enter",
-              "--key", "18", "esc",
-              "--key", "32", "enter",
-              "--key", "44", "esc"],
-    "why": "Esc skips the intro movie; the click is NEW GAME, Enter takes mission 1; Esc skips its movie; Enter and Esc go through the briefing. 6 s: the menu, 30 s: the briefing, 62 s: the mission (its opening tour of the map). The game is the GOG copy (the 2009 release): no CD."
+    "shots": [29, 46, 63],
+    "input": ["--key", "4", "esc",
+              "--key", "9", "esc",
+              "--key", "14", "esc",
+              "--key", "19", "esc",
+              "--key", "23", "esc",
+              "--key", "27", "esc",
+              "--click", "30", "316", "160",
+              "--key", "34", "enter",
+              "--key", "40", "esc",
+              "--key", "48", "esc"],
+    "why": "Esc skips the intro movies, which come between 3 s and 20 s after the start, as fast as the drive is; it does nothing in the menu. The click is NEW GAME, Enter takes mission 1; Esc skips its movie, then its briefing. 29 s: the menu, 46 s: the briefing, 63 s: the mission (its opening tour of the map). The game is the GOG copy (the 2009 release): no CD."
   }
 }
