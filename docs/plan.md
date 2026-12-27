@@ -55,8 +55,8 @@ some cases. Now `Release` of the surfaces and of DirectDraw is hooked, and what 
 forgotten. It is not a network fault and can happen in either game; it depends on timing.
 
 Confirmed by the user playing again: no crash, and the logs show the screen made again 13
-and 15 times in the two copies, no fault, and a normal exit. BEL was rebuilt with the fix but
-its network game was played before it. The crash was never made to happen on purpose. The old
+and 15 times in the two copies, no fault, and a normal exit. BEL, rebuilt with
+the fix, was played over the network again too: no crash, a normal exit in both copies. The crash was never made to happen on purpose. The old
 programs are `<game>/build/before-fix.exe`, the logs `btcod/work/crash-2026-12-27/`.
 
 Still open in the tests' tooling: on the hidden desktop `players.py`'s pointer reaches the
