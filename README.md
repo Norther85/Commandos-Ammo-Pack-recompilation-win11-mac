@@ -115,7 +115,7 @@ For Macs with Apple silicon, with about 4 GB free. Tested on an M4 with macOS 26
    open cd
    ```
 
-3. **Build.** The first time takes about 15 minutes; later runs redo only what has changed.
+3. **Build.** The first time takes 15 to 20 minutes; later runs redo only what has changed.
 
    ```bash
    ./build-mac.sh

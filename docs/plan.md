@@ -21,7 +21,9 @@ two of them.
   `./build-mac.sh` (a script, 2026-12-27, M4, macOS 26.5.1): the same number of functions
   as on Windows, 0 lift errors, every import bound. Its test runs, with no window, go from
   the menu into the first mission of both games. Both apps were started as well: BEL's to
-  its first mission, BCD's to its menus.
+  its first mission, BCD's to its menus. From nothing, a fresh clone and the two installers
+  on a network drive, it took 20 minutes with those test runs, and 2.9 GB besides the
+  installers' 0.7 GB.
 - **Network games with Macs: work,** so far on one Mac. "Windows" here is the PC's own
   `commandos.exe` and `commandos_mp.exe`, run in CrossOver 26.2 on that Mac. Who saw it
   (2026-12-27):
