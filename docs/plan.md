@@ -148,6 +148,36 @@ also has to go back to the other projects, and so do these, made on the Mac on 2
 that differ, so a Mac and a PC can share one folder without each lift recompiling everything
 on the other. `build-mac.sh` keeps its record in `work/lift-mac.stamp`, not in `lift.stamp`.
 
+## Behind Enemy Lines, from its earlier repository
+
+Its README's findings, checked against today's `host.c`, which both games share now.
+
+**How the Windows host shows the game**
+
+- It is an exclusive full-screen 640x480x16 game. Its DirectDraw calls are served in a
+  window: the display-mode change is only recorded, the primary surface is an offscreen
+  stand-in, and its surfaces get the 16-bit format it expects.
+- Each frame is converted through a table of 65,536 entries, and pcrecomp's presenter shows
+  it, scaled, from a thread of its own. Shown on the game's thread it waited for the display
+  and slowed the game almost to a stop.
+- The game believes that it owns a 640x480 screen: the pointer, the screen's size and its own
+  window's size and moves are translated.
+- When it lost focus it paused and made every surface again, right for exclusive full screen
+  but not for a window. So it is kept active (`WM_ACTIVATEAPP` never says otherwise).
+- Its install key comes from a `.reg` file. `--cd DIR` makes a folder stand in for the CD
+  drive, for versions that look for the disc. The window's place and settings are in
+  `commandos.ini` or `commandos_mp.ini` beside the program.
+
+**The 1998 CD**
+
+The project began with a 1998 CD. Its `Comandos.exe` is a pre-release build: its own text
+says that multiplayer is "available in the final version", and saving is disabled in it, in
+the original full-screen mode too. It holds each frame for 40 ms (25 a second) and the 2009
+release for 50 ms (20 a second), so it plays a quarter faster. Its copy protection reads four
+decoy `.AFP` files, which `tools/make_afp.py` makes again from the disc image as sparse
+files. It ran in the earlier repository and has not been tried in this one. The 2009 release
+has the full-length videos, and saving works in it.
+
 ## History: the expansion's first pass
 
 Paths are the old ones: `ammo-recomp/` is `commandos-recomp/` now, and the generated

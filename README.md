@@ -40,8 +40,9 @@ game has been played from start to finish. Findings and what is next are in
 
 ## What you need
 
-Your own copy of either game, or both, from GOG: the offline installers for Windows,
-on a Mac too. Keep all files of an installer together.
+Your own copy of either game, or both, from GOG. In your GOG library open the game and
+download its offline backup installer: the one for Windows, on a Mac too, and every
+file of it.
 
 | Game | Installer | Exe |
 |---|---|---|
@@ -174,7 +175,8 @@ are in `~/Library/Application Support/Commandos - Behind Enemy Lines` and
 | `--dry-run` | Only check that the game loads and every import is found |
 | `--headless`, `--control FILE`, `--shot S FILE.bmp`, ... | For tests; `--help` lists them |
 
-If a game crashes, a report with the recompiled source line is beside the program.
+If a game crashes on Windows, a report with the recompiled source line is beside the
+program. On a Mac the log is in the folder with the saves.
 
 ## Layout
 
@@ -185,7 +187,7 @@ pcrecomp/              the recompiler toolkit and its runtimes
 commandos-recomp/      tools and the Windows host, shared by both games
   bel/, btcod/         what is each game's own, and what is generated for it
   server/              the network server, built for Macs only
-docs/                  plan and findings, and a comparison of the two exes
+docs/                  plan and findings (how it works too), a comparison of the exes
 cd/, extract/          your installers and the unpacked games (gitignored)
 ```
 
