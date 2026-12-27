@@ -426,9 +426,11 @@ step "Building (about a minute the first time)"
 
 # The app holds a copy of the game, and copying and signing it takes minutes on a
 # network folder: it is made again only for another program, exe or game folder.
+# The program counts by its content: on a network folder its date can still move by
+# a second or two after the linker is done, and an unchanged app was made again.
 step "Making the app"
 MADE=$PROJ/build-mac/app.stamp
-want="$(cat "$PROJ/work/lift-mac.stamp") $(stat -f '%m %z' "$PROJ/build-mac/$TARGET") $(shasum -a 256 "$MACPORT" | awk '{print $1}') $(readlink "$GAME") $(cat "$MARK" 2>/dev/null)"
+want="$(cat "$PROJ/work/lift-mac.stamp") $(shasum -a 256 < "$PROJ/build-mac/$TARGET") $(shasum -a 256 "$MACPORT" | awk '{print $1}') $(readlink "$GAME") $(cat "$MARK" 2>/dev/null)"
 if [ "$RELIFT" = 0 ] && [ -x "$APP/Contents/MacOS/$TARGET" ] && [ "$(cat "$MADE" 2>/dev/null)" = "$want" ]; then
   ok "the app is up to date (delete it to have it made again)"
 else

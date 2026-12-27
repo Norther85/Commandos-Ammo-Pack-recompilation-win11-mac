@@ -151,6 +151,11 @@ also has to go back to the other projects, and so do these, made on the Mac on 2
 that differ, so a Mac and a PC can share one folder without each lift recompiling everything
 on the other. `build-mac.sh` keeps its record in `work/lift-mac.stamp`, not in `lift.stamp`.
 
+`build-mac.sh` makes an app again only for another program, exe or game folder
+(`build-mac/app.stamp`). It first went by the program's date and made BCD's app again for
+nothing: on a network drive that date can still move after the linker is done (measured in
+four links: by 0, 0.07, 0.13 and 1.9 s, the content the same). Now it goes by the content.
+
 ## Behind Enemy Lines, from its earlier repository
 
 Its README's findings, checked against today's `host.c`, which both games share now.
