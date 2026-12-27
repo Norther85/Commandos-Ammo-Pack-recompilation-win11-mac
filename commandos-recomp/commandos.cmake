@@ -2,7 +2,8 @@
 # The Windows and Mac programs of both games. bel/CMakeLists.txt and
 # btcod/CMakeLists.txt are the projects; each calls
 #
-#   commandos_game(<target> EXE <exe> TITLE <title> REG <1.0|1.0MP> [TICK <address>])
+#   commandos_game(<target> EXE <exe> TITLE <title> REG <1.0|1.0MP> [TICK <address>]
+#                  ARCHIVE <file> WIDE <eleven values, src/runtime/wide.c>)
 #
 # after its lift is made (tools/games.py). build.ps1 (Windows) and build-mac.sh do
 # everything from the installers; by hand on Windows: build.cmd bel
@@ -15,17 +16,31 @@ endif()
 option(COMMANDOS_TRACE "record a ring buffer of lifted function entries" OFF)
 
 function(commandos_game target)
-  cmake_parse_arguments(G "" "EXE;TITLE;REG;TICK" "" ${ARGN})
+  cmake_parse_arguments(G "" "EXE;TITLE;REG;TICK;ARCHIVE;WIDE" "" ${ARGN})
   if(NOT G_TICK)
     set(G_TICK 0u)
   endif()
+
+  string(REPLACE "," ";" G_WIDE "${G_WIDE}")
+  list(GET G_WIDE 0 mode)
+  list(GET G_WIDE 1 open)
+  list(GET G_WIDE 2 view)
+  list(GET G_WIDE 3 name)
+  list(GET G_WIDE 4 flags)
+  list(GET G_WIDE 5 bit)
+  list(GET G_WIDE 6 step)
+  list(GET G_WIDE 7 state)
+  list(GET G_WIDE 8 lobby)
+  list(GET G_WIDE 9 net)
+  list(GET G_WIDE 10 go)
+  set(wide WIDE_MODE=${mode} WIDE_OPEN=${open} WIDE_VIEW=${view} WIDE_NAME=${name} WIDE_NAME_FLAGS=${flags} WIDE_NAME_BIT=${bit} WIDE_STEP=${step} WIDE_STATE=${state} WIDE_LOBBY=${lobby} WIDE_NET=${net} WIDE_GO=${go})
 
   if(NOT WIN32)
     # macOS (Apple silicon or Intel) and Linux: the same lifted C on pcrecomp's
     # win32hle, no Windows and no Wine. mac/port.c is the game's whole host
     # (pcrecomp/docs/MACOS.md).
     include(${PCRECOMP}/cmake/pcrecomp_hle.cmake)
-    pcrecomp_hle_executable(${target} SOURCES mac/port.c)
+    pcrecomp_hle_executable(${target} SOURCES mac/port.c ${COMMANDOS_DIR}/src/runtime/wide.c DEFINES ${wide})
     return()
   endif()
 
@@ -38,6 +53,7 @@ function(commandos_game target)
   include(${PCRECOMP}/cmake/pcrecomp_gen.cmake)
   add_executable(${target}
     ${COMMANDOS_DIR}/src/runtime/host.c
+    ${COMMANDOS_DIR}/src/runtime/wide.c
     ${PCRECOMP}/runtime/native32/native32.c
     ${PCRECOMP}/runtime/recomp32/image_loader.c
     ${PCRECOMP}/runtime/recomp32/recomp_trace.c)
@@ -48,14 +64,19 @@ function(commandos_game target)
     src/recomp/gen ${PCRECOMP}/runtime ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
   target_compile_definitions(${target} PRIVATE
     RECOMP_RETADDR=0u _CRT_SECURE_NO_WARNINGS RECOMP_FLAT_MEMORY RECOMP_LOCAL_REGS
-    "EXE_NAME=\"${G_EXE}\"" "HOST_ID=\"${target}\"" "GAME_TITLE=\"${G_TITLE}\"" "REG_VERSION=\"${G_REG}\"" TICK_OBJ=${G_TICK})
+    "EXE_NAME=\"${G_EXE}\"" "HOST_ID=\"${target}\"" "GAME_TITLE=\"${G_TITLE}\"" "REG_VERSION=\"${G_REG}\"" TICK_OBJ=${G_TICK}
+    "ARCHIVE=\"${G_ARCHIVE}\"" ${wide})
   # Linked high and not relocatable, so the guest's 0x00400000 is free.
   # /NXCOMPAT is load-bearing: a native call into guest code faults, and that
   # fault is the callback trampoline.
   target_link_options(${target} PRIVATE /BASE:0x60000000 /FIXED:NO /DYNAMICBASE:NO
                       /NXCOMPAT /LARGEADDRESSAWARE /STACK:0x40000 /MANIFESTUAC:NO /MAP)
   set_source_files_properties(${COMMANDOS_DIR}/src/runtime/host.c PROPERTIES COMPILE_OPTIONS "/W3")
-  target_link_libraries(${target} PRIVATE user32 gdi32 kernel32 winmm advapi32 ole32 dxguid dbghelp)
+  target_link_libraries(${target} PRIVATE user32 gdi32 kernel32 winmm advapi32 ole32 dxguid dbghelp ws2_32)
+  # The network server with a size for the missions: starts the game's own mpserver.exe.
+  add_executable(commandos-server ${COMMANDOS_DIR}/server/win/server.c)
+  target_compile_definitions(commandos-server PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_link_libraries(commandos-server PRIVATE ws2_32)
   if(COMMANDOS_TRACE)
     target_compile_definitions(${target} PRIVATE RECOMP_TRACE=1)
   endif()

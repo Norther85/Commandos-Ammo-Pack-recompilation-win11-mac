@@ -385,7 +385,7 @@ function Build-All($which) {
     foreach ($g in $which) {                  # one after the other: each uses every core
         $work = Join-Path $Proj "$g\work"
         $j = @{ Game = $g; Stamp = "$work\build.stamp"; Outputs = @((Join-Path $Proj "$g\build\$($Games[$g].Host)"))
-                Key = $kLift[$g] + (Get-TreeKey @((Join-Path $Proj 'src\runtime'), (Join-Path $Proj 'commandos.cmake'), (Join-Path $Proj "$g\CMakeLists.txt"),
+                Key = $kLift[$g] + (Get-TreeKey @((Join-Path $Proj 'src\runtime'), (Join-Path $Proj 'server\win'), (Join-Path $Proj 'commandos.cmake'), (Join-Path $Proj "$g\CMakeLists.txt"),
                       (Join-Path $Proj 'build.cmd'), "$work\game.rc", (Join-Path $Root 'pcrecomp\runtime'), (Join-Path $Root 'pcrecomp\cmake'))) + $BuildType }
         if (Test-Stage $j) { Ok "$g build : up to date, skipped"; continue }
         $log = "$work\logs\build.log"
@@ -420,6 +420,9 @@ function Get-ShortcutPaths($g) {
         Where-Object { $_ } | ForEach-Object { Join-Path $_ "Commandos - $($Games[$g].Name) (recompiled).lnk" }
 }
 
+# The network server: one for both games, from whichever was built (the Start menu only).
+function Get-ServerShortcutPath { return Join-Path ([Environment]::GetFolderPath('Programs')) 'Commandos - network server.lnk' }
+
 function Install-Shortcuts($which) {
     Step 'Shortcuts'
     $shell = New-Object -ComObject WScript.Shell
@@ -435,6 +438,15 @@ function Install-Shortcuts($which) {
             Ok $p
         }
     }
+    $exe = Join-Path $Proj "$(@($which)[0])\build\commandos-server.exe"
+    if (Test-Path -LiteralPath $exe) {
+        $s = $shell.CreateShortcut((Get-ServerShortcutPath))
+        $s.TargetPath = $exe
+        $s.WorkingDirectory = Split-Path -Parent $exe
+        $s.Description = 'The network server of both Commandos games; asks for the size of the missions'
+        $s.Save()
+        Ok (Get-ServerShortcutPath)
+    }
     Info 'your GOG installs are not changed; .\build.ps1 -Restore removes the shortcuts'
 }
 
@@ -446,6 +458,8 @@ function Remove-Shortcuts {
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p; Ok "removed $p"; $n++ }
         }
     }
+    $p = Get-ServerShortcutPath
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p; Ok "removed $p"; $n++ }
     if (-not $n) { Ok 'nothing to remove' }
     Info 'saves are in Documents\Pyro Studios'
 }
@@ -478,8 +492,8 @@ if (-not $ready -and $InstallMissing) {
 if ($CheckOnly) { if ($ready) { exit 0 } else { exit 1 } }
 if (-not $ready) { Die 'requirements missing (above). -InstallMissing gets what winget and pip can.' }
 
-if (Get-Process -Name commandos, commandos_mp -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Proj, 'OrdinalIgnoreCase') }) {
-    Die 'a recompiled game is running; quit it first'
+if (Get-Process -Name commandos, commandos_mp, commandos-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Proj, 'OrdinalIgnoreCase') }) {
+    Die 'a recompiled game or its server is running; quit it first'
 }
 $build = @($Games.Keys | Where-Object { $sources.Contains($_) })
 foreach ($g in $build) {

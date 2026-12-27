@@ -37,6 +37,10 @@ from games import GEN as OUT, MODULES, ROOT, WORK                               
 # Bodies the host writes itself (src/runtime), so they are not lifted:
 # {module: {VA, ...}}. None yet for Commandos.
 HOST_BODIES = {}
+# Functions the host stands in front of (src/runtime/wide.c): the lifted body is
+# named lifted_sub_X and the host's sub_X calls it. The change of the picture's size, and
+# the game's open of a file, its drawing of a view of the map, and its state machine's step and change of state.
+HOST_WRAPS = {'Comandos.exe': {0x0059B260, 0x0062B060, 0x0061CE20, 0x0059BF40, 0x00593870}, 'coman_mp.exe': {0x0051F400, 0x00617090, 0x00614140, 0x00528290, 0x0051EBE0}}
 # A coroutine save the host implements (Discworld Noir's scheduler needed
 # one): calls to it get an eh32 landing pad. None in Commandos.
 SCHED_SAVE = None
@@ -274,6 +278,9 @@ def lift_module(name, split):
                               % (int(m.group(2), 16) + 5, m.group(1), m.group(2)), body)
             if addr in HOST_BODIES.get(name, ()):
                 body = '/* %s: written by the host (src/runtime) */\n' % fname
+            if addr in HOST_WRAPS.get(name, ()):
+                body, n = re.subn(r'^void %s\(void\)' % fname, 'void lifted_%s(void)' % fname, body, flags=re.M)
+                assert n == 1, fname
             chunk.append((body, addr, fname))
             entries.append(addr)
             if len(chunk) >= split:

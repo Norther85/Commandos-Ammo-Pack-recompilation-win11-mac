@@ -4,6 +4,9 @@
     py -3 tools/players.py bel up 2 [--server]    start players 1 and 2 (and the game's
                                                   own mpserver.exe), and wait: quit ends it
                                                   --window: in windows, to play by hand
+                                                  --wide 1920x1080: that picture for 1024x768 (Windows);
+                                                  1280x720,off: player 1 with it, the others without
+                                                  --net 1280x720: a server that wants the missions at that size
     py -3 tools/players.py bel do 1 "click 320 240" "wait 2" "shot"
     py -3 tools/players.py bel quit
 
@@ -32,7 +35,13 @@ BUILD, EXE = ('build-mac', '') if MAC else ('build', '.exe')
 HOST = os.environ.get('PLAYER_EXE') or {'bel': 'commandos', 'btcod': 'commandos_mp'}[GAME] + EXE   # another build in <game>/build
 BASE = os.path.join(PROJECT, GAME)
 DIR = os.path.join(WORK, 'players-mac' if MAC else 'players')
+WIDE = (sys.argv[sys.argv.index('--wide'):][1] if '--wide' in sys.argv else 'off').split(',')
+NET = sys.argv[sys.argv.index('--net'):][1] if '--net' in sys.argv else None
 QUIET = {} if MAC else {'creationflags': 0x08000000}   # CREATE_NO_WINDOW
+
+
+def wide(n):                                    # the last one given is for the players after it too
+    return WIDE[min(n, len(WIDE)) - 1]
 
 
 def place(n, name):
@@ -41,7 +50,7 @@ def place(n, name):
 
 def server_command():
     if not MAC:
-        return [os.path.join(BASE, 'game', 'mpserver.exe')]
+        return [os.path.join(BASE, BUILD, 'commandos-server.exe'), NET] if NET else [os.path.join(BASE, 'game', 'mpserver.exe')]
     own = os.path.join(PROJECT, 'server')
     return [os.path.join(own, BUILD, 'mpserver'), '--game', os.path.join(BASE, 'game'),
             '--rebased', os.path.join(own, 'work', 'rebased'), '--data', os.path.join(DIR, 'server')]
@@ -51,7 +60,7 @@ def player_command(n, window):
     program = os.path.join(BASE, BUILD, HOST)
     if not MAC:
         return [program, '--run', '--windowed' if window else '--headless', '--saves', place(n, 'saves'),
-                '--control', place(n, 'control.txt')]
+                '--control', place(n, 'control.txt'), '--wide', wide(n)]
     return [program, '--game', os.path.join(BASE, 'game'), '--rebased', os.path.join(WORK, 'rebased'),
             '--data', place(n, 'saves'), '--control', place(n, 'control.txt')] + ([] if window else ['--headless'])
 
@@ -67,6 +76,12 @@ def up(count, server, window):
     for n in range(1, count + 1):
         os.makedirs(place(n, 'saves'))
         open(place(n, 'control.txt'), 'w').close()
+        if WIDE != ['off']:                     # the last size of the Video menu: 1024x768, or the wide one
+            cfg = os.path.join(place(n, 'saves'), 'Pyro Studios',
+                               {'bel': 'Commandos', 'btcod': 'CommandosMissionPack'}[GAME], 'OUTPUT')
+            os.makedirs(cfg)
+            with open(os.path.join(cfg, 'COMANDO.CFG'), 'w', newline='\r\n') as f:
+                f.write('SAVA\n.SIZE [ .INITSIZE 4 ]\n.PROFILE [ .USER 0 ]\n')
         log = open(place(n, 'log.txt'), 'wb')
         env = os.environ if window or not MAC else {**os.environ, 'SDL_AUDIODRIVER': 'dummy'}
         procs.append(subprocess.Popen(player_command(n, window), stdout=log, stderr=log, env=env))

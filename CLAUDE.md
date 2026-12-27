@@ -21,7 +21,8 @@ Windows 11 and macOS, single player and network games between any two of them.
 - Saves are in the user's `Documents\Pyro Studios`. Tests must pass `--saves DIR`,
   or use `tools/players.py`, which does.
 - Network: plain TCP through WSOCK32 (no DirectPlay). The game's own
-  `mpserver.exe` listens on 4321 and 4322; players connect to it.
+  `mpserver.exe` listens on 4321 and 4322; players connect to it. On Windows our
+  `commandos-server.exe` starts it and says on 4323 how big the missions are.
 
 ## Pipeline
 

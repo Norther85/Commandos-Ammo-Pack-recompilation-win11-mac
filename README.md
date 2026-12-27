@@ -28,6 +28,8 @@ as the *Commandos Ammo Pack*.
 | Menus and missions | Yes, played into the first missions | Yes, the first mission played briefly by hand |
 | Videos | Yes, in the window | Yes, in the window |
 | Window and full screen | Yes | Yes |
+| Wide picture, 1280x720 and up to 1920x1080 (Windows) | New: first mission, briefly by hand | New: first mission, briefly by hand |
+| Network missions at 1280x720 or 1920x1080 (Windows) | New: two players on one PC, 1280x720 by hand, 1920x1080 by script | New: two players on one PC, 1280x720 by script |
 | Saving and loading | Yes | Yes |
 | Network game, Windows to Windows | Yes: two players in a mission, on one PC | Yes: two players in a mission, on one PC |
 | Mac build (Apple silicon) | Yes | Yes |
@@ -148,6 +150,20 @@ selected one. Esc skips a video.
 On a Mac: F11 or Option+Return, F12 (hold fn if your keyboard needs it), and Ctrl+Cmd
 to let go of the mouse.
 
+### Wide picture (Windows)
+
+In the game: **Options / Video Options**, and choose the last size in the list. It is 1280x720,
+in the place of 1024x768.
+
+For another one, press **F10**, open **Wide picture, in place of 1024x768**, pick it, close the
+game and start it again. 1360x768, 1600x900 and 1920x1080 are experimental.
+
+The size counts from the next mission or menu. Nothing in the game's folder is changed: the
+wider frame and menu background are made from your own files, beside the program. Some maps
+are narrower than 1920 or 1600: what lies past their edge is black, and **+** on the number
+pad zooms in until the map fills the picture. **Off** brings 1024x768 back. In a
+network game the server says how big the missions are (below).
+
 Saves and settings are where the original keeps them:
 `Documents\Pyro Studios\Commandos\OUTPUT`, and
 `Documents\Pyro Studios\CommandosMissionPack\OUTPUT` for the expansion. On a Mac they
@@ -157,10 +173,12 @@ are in `~/Library/Application Support/Commandos - Behind Enemy Lines` and
 ## Network game
 
 1. On one computer, start the server. It is the games' own, the same for both, and
-   it shows its address. It listens on TCP ports 4321 and 4322: allow it through the
-   firewall for other computers to join.
-   - On a PC: `mpserver.exe` in the game's folder (`commandos-recomp\bel\game` or
-     `commandos-recomp\btcod\game`).
+   it shows its address. It listens on TCP ports 4321 and 4322, and on a PC 4323 for the
+   size of the missions: allow it through the firewall for other computers to join.
+   - On a PC: **Commandos - network server** in the Start menu, or `commandos-server.exe` in
+     `commandos-recomp\bel\build` or `commandos-recomp\btcod\build`. It asks for the size
+     of the missions, the same for all players: 640x480 (the original), 1280x720, or
+     1920x1080 (experimental), and starts the game's own `mpserver.exe`.
    - On a Mac: `Commandos Server.command` in
      `commandos-recomp/server/build-mac/Commandos Server/`. The folder can be moved.
 2. Each player: **New Game / Multiplayer Game**, a name and the server's address,
@@ -181,6 +199,7 @@ the right.
 |---|---|
 | `--classic` | The original exclusive full screen (640x480); add `--bpp 16` |
 | `--saves DIR` | Keep the profile and saves in this folder, for a second player on one PC |
+| `--wide WxH`, `--wide off` | The wide picture for this start only |
 | `--dry-run` | Only check that the game loads and every import is found |
 | `--headless`, `--control FILE`, `--shot S FILE.bmp`, ... | For tests; `--help` lists them |
 
@@ -195,7 +214,7 @@ build-mac.sh           everything on a Mac
 pcrecomp/              the recompiler toolkit and its runtimes
 commandos-recomp/      tools and the Windows host, shared by both games
   bel/, btcod/         what is each game's own, and what is generated for it
-  server/              the network server, built for Macs only
+  server/              the network server: recompiled for Macs; win/ starts the original with a mission size
 docs/                  plan and findings (how it works too), a comparison of the exes
 cd/, extract/          your installers and the unpacked games (gitignored)
 ```
@@ -205,6 +224,10 @@ cd/, extract/          your installers and the unpacked games (gitignored)
 - Recompilation toolkit: **sp00nz**
   ([pcrecomp](https://github.com/sp00nznet/pcrecomp)), MIT, kept in `pcrecomp/`
   with local fixes. See `pcrecomp/NOTICE` and `pcrecomp/LICENSES/`.
+- Wide picture: that the fourth size can be replaced, and which files it needs, was found
+  by the makers of the
+  [Commandos resolution fix](https://modelrail.otenko.com/electronics/commandos-behind-enemy-lines-resolution-fix).
+  None of its code or files is used here.
 - The Commandos project and the additions here are under the same MIT licence.
 - Commandos is © Pyro Studios / Eidos Interactive. This repository contains none of
   its code or data.

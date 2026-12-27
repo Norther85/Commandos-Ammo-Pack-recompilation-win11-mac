@@ -27,6 +27,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
+#include <winsock2.h>
 #include <windows.h>
 #include <stdarg.h>
 #include <share.h>
@@ -42,6 +43,7 @@
 
 #include "native32.h"
 #include "recomp_trace.h"
+#include "wide.h"
 #include "present/present.h"
 
 /* ---- the guest module: same base as tools/games.py ----------------------- */
@@ -184,6 +186,7 @@ static void shim_FindFirstFileA(void) {
 }
 
 static void shim_SetUnhandledExceptionFilter(void);
+static void shim_connect(void);
 static void shim_PeekMessageA(void);
 static void shim_GetCursorPos(void);
 static void shim_SetCursorPos(void);
@@ -224,6 +227,7 @@ static native32_shim_t g_shims[] = {
     { "SetUnhandledExceptionFilter", shim_SetUnhandledExceptionFilter },
     { "GetDriveTypeA", shim_GetDriveTypeA },
     { "CreateFileA", shim_CreateFileA },
+    { "WSOCK32.dll#4", shim_connect },   /* connect; imported by number */
     { "FindFirstFileA", shim_FindFirstFileA },
     /* the window, while the presenter shows the game (see "the picture") */
     { "PeekMessageA", shim_PeekMessageA },
@@ -287,20 +291,100 @@ static int registry_setup(void) {
 }
 
 /* ---- the picture: pcrecomp's presenter ----------------------------------- */
+static void picture_menu(void* m);
+static void picture_command(int id);
 present_hooks present_title = {
     .name = GAME_TITLE, .ini = HOST_ID ".ini", .section = "display",
     .shape_w = 4, .shape_h = 3,
+    .menu = picture_menu, .command = picture_command,
 };
+
+/* A wide picture (wide.c): `wide=1280x720` in the ini, or F10, from the next
+ * start; then the game's own Video menu has it in the place of 1024x768.
+ * --wide WxH for a test. 1280x720 when nothing was chosen; the bigger ones show
+ * more than a narrow map has, and are marked as experimental.
+ * 1360, not 1366: see wide_set. */
+static const char* const g_wides[] = { "off", "1280x720", "1360x768", "1600x900", "1920x1080" };
+#define WIDES (int)(sizeof g_wides / sizeof *g_wides)
+#define WIDE_DEFAULT 1
+static void wide_set(const char* v) {
+    int w = 0, h = 0;
+    g_wide_w = g_wide_h = 0;
+    if (sscanf(v, "%dx%d", &w, &h) != 2) return;
+    /* The game tells its sizes apart by the width: ours has to be wider than 800x600's. */
+    if (w < 1024 || w > 3840 || h < 700 || h > 2160) fprintf(stderr, "[wide] %s refused: 1024x700 to 3840x2160\n", v);
+    else g_wide_w = w & ~7, g_wide_h = h;   /* a width that 8 does not divide comes out slanted (1366) */
+}
+/* Joining a network game. commandos-server.exe (server/win) says on port 4323 which
+ * size its missions are, one for all players; no answer, from mpserver.exe alone or a
+ * Mac's server, is the game's own 640x480. Asked before the game's own connect. Only a
+ * size of the list above is taken: the line comes from another computer. */
+#define SERVER_PORT 4321
+#define SIZE_PORT 4323
+static void ask_size(const struct sockaddr_in* server) {
+    struct sockaddr_in a = *server;
+    char line[64] = "", want[64];
+    int got = 0, w = 0, h = 0;
+    u_long on = 1;
+    struct timeval wait = { 1, 0 };
+    fd_set ok, bad;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == INVALID_SOCKET) return;
+    ioctlsocket(s, FIONBIO, &on);
+    a.sin_port = htons(SIZE_PORT);
+    FD_ZERO(&ok); FD_SET(s, &ok);
+    bad = ok;
+    if ((!connect(s, (struct sockaddr*)&a, sizeof a) || WSAGetLastError() == WSAEWOULDBLOCK) &&
+        select(0, NULL, &ok, &bad, &wait) > 0 && FD_ISSET(s, &ok))
+        while (got < (int)sizeof line - 1 && !strchr(line, '\n')) {
+            FD_ZERO(&ok); FD_SET(s, &ok);
+            int n = select(0, &ok, NULL, NULL, &wait) > 0 ? recv(s, line + got, (int)sizeof line - 1 - got, 0) : 0;
+            if (n <= 0) break;
+            line[got += n] = 0;
+        }
+    closesocket(s);
+    for (int i = 1; i < WIDES; i++) {
+        snprintf(want, sizeof want, "COMMANDOS %s\n", g_wides[i]);
+        if (!strcmp(line, want)) sscanf(g_wides[i], "%dx%d", &w, &h);
+    }
+    if (w != g_net_w || h != g_net_h) wide_net(w, h);
+}
+static void shim_connect(void) {
+    const struct sockaddr_in* a = (const struct sockaddr_in*)(uintptr_t)MEM32(g_esp + 8);
+    if (a && (int)MEM32(g_esp + 12) >= (int)sizeof *a && a->sin_family == AF_INET && a->sin_port == htons(SERVER_PORT)) ask_size(a);
+    g_eax = (uint32_t)connect((SOCKET)MEM32(g_esp + 4), (const struct sockaddr*)a, (int)MEM32(g_esp + 12));
+    g_esp += 4 + 3 * 4;
+}
+
+static void picture_menu(void* m) {
+    char v[32];
+    HMENU sub = CreatePopupMenu();
+    present_ini_get("display", "wide", g_wides[WIDE_DEFAULT], v, sizeof v);
+    for (int i = 0; i < WIDES; i++) {
+        char t[48];
+        snprintf(t, sizeof t, "%s%s", i ? g_wides[i] : "Off (1024x768)", i > WIDE_DEFAULT ? " (experimental)" : "");
+        AppendMenuA(sub, MF_STRING | (!strcmp(v, g_wides[i]) ? MF_CHECKED : 0), i + 1, t);
+    }
+    AppendMenuA((HMENU)m, MF_POPUP, (UINT_PTR)sub, "Wide picture, in place of 1024x768 (from the next start)");
+}
+static void picture_command(int id) {
+    if (id >= 1 && id <= WIDES) present_ini_set("display", "wide", g_wides[id - 1]);
+}
 
 static uint32_t* g_frame;            /* the last picture, 0x00RRGGBB */
 static int g_frame_w, g_frame_h;
 static HWND g_game_hwnd;
 static unsigned g_frames;
 
+/* Not a window of no size: Windows 11 puts one of its own into a program for touch
+ * input (UAC_InputIndicatorOverlayWnd), visible and 0x0. On the hidden desktop it
+ * came first, and the tests' keys and clicks went to it. */
 static BOOL CALLBACK find_game_window(HWND w, LPARAM out) {
     DWORD pid;
+    RECT r;
     GetWindowThreadProcessId(w, &pid);
-    if (pid == GetCurrentProcessId() && IsWindowVisible(w) && !GetParent(w)) { *(HWND*)out = w; return FALSE; }
+    if (pid == GetCurrentProcessId() && IsWindowVisible(w) && !GetParent(w) &&
+        GetWindowRect(w, &r) && !IsRectEmpty(&r)) { *(HWND*)out = w; return FALSE; }
     return TRUE;
 }
 
@@ -316,8 +400,8 @@ static uint32_t expand(uint32_t v, uint32_t m) {
  * active application (its window object's +0x380, sub_005B5100) and, on the
  * next activation, releases and remakes every surface: right for an exclusive
  * full-screen game, wrong for one in a window beside others (and a window
- * that started behind another never ran at all). So ahead of the presenter's
- * and the game's procedures, a deactivation is not passed on, and the game is
+ * that started behind another never ran at all). So between the presenter's
+ * procedure and the game's, a deactivation is not passed on, and the game is
  * told once that it is active. */
 static WNDPROC g_active_proc;
 static LRESULT CALLBACK active_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -431,15 +515,20 @@ static int take_present(void* surface, int version, const void* src_rect) {
         if (g_game_hwnd) fprintf(stderr, "[host] the game's window: %p\n", (void*)g_game_hwnd);
     }
     if (!g_game_hwnd) return 0;
+    /* Before the presenter takes the window: BEL holds it at 640x480 in the corner
+     * (active_proc), and did so to the first full screen too, until F11 twice. */
+    if (!g_active_proc) keep_active(g_game_hwnd);
     if (!g_pthread) {
         /* The first frame here: the presenter takes the window over on the
          * window's own thread; from then on its thread shows the frames. */
         present_frame f = { g_frame, w, h, 32, w * 4, NULL, 0, 0 };   /* square pixels */
         present_show(g_game_hwnd, &f);
+        RECT q;
+        if (GetWindowRect(g_game_hwnd, &q))
+            fprintf(stderr, "[host] the window is %ldx%ld at %ld,%ld\n", q.right - q.left, q.bottom - q.top, q.left, q.top);
         g_pthread = CreateThread(NULL, 0, presenter_thread, NULL, 0, NULL);
     } else
         SetEvent(g_pev);
-    if (g_present_owns_window && !g_active_proc) keep_active(g_game_hwnd);
     return 1;
 }
 
@@ -819,7 +908,7 @@ static DWORD WINAPI event_thread(LPVOID unused) {
 }
 
 /* --control FILE: a test drives the running game by adding lines to FILE:
- * "click X Y", "key VK", "type TEXT", "shot FILE.bmp", "quit". */
+ * "click X Y", "key VK", "type TEXT", "shot FILE.bmp", "mem ADDRESS OFFSET...", "quit". */
 static char g_control[MAX_PATH];
 static DWORD WINAPI control_thread(LPVOID unused) {
     (void)unused;
@@ -838,6 +927,21 @@ static DWORD WINAPI control_thread(LPVOID unused) {
             else if (!strncmp(line, "key ", 4)) e.kind = 'k', e.a = strtol(line + 4, NULL, 0), do_event(&e);
             else if (!strncmp(line, "type ", 5)) e.kind = 't', e.text = line + 5, do_event(&e);
             else if (!strncmp(line, "shot ", 5)) shot(line + 5);
+            else if (!strncmp(line, "mem ", 4)) {   /* mem ADDRESS OFFSET...: a value of the game's, through pointers */
+                char* c = line + 4;
+                uint32_t v = 0;
+                int there = 1;
+                for (int first = 1; *c && there; first = 0) {   /* not a plain read: a fault would end the game (crash) */
+                    char* end;
+                    uint32_t n = strtoul(c, &end, 16);
+                    if (end == c) break;
+                    there = ReadProcessMemory(GetCurrentProcess(), (void*)(uintptr_t)(first ? n : v + n), &v, 4, NULL);
+                    for (c = end; *c == ' '; c++) {}
+                }
+                if (there) printf("[mem] %s = %08X\n", line + 4, v);
+                else printf("[mem] %s: not there\n", line + 4);
+                fflush(stdout);
+            }
             else if (!strcmp(line, "quit")) { printf("[event] quit\n"); ExitProcess(0); }
         }
         fclose(f);
@@ -1021,6 +1125,7 @@ int main(int argc, char** argv) {
     setvbuf(stderr, NULL, _IONBF, 0);
     setvbuf(stdout, NULL, _IONBF, 0);
     present_load_settings();   /* the ini beside the program; the command line wins */
+    { char v[32]; present_ini_get("display", "wide", g_wides[WIDE_DEFAULT], v, sizeof v); wide_set(v); }
     /* Vsync as the ini says (on): the frames are shown on the presenter's
      * own thread, so its wait for the display never holds the game. */
     for (int i = 1; i < argc; i++) {
@@ -1028,6 +1133,7 @@ int main(int argc, char** argv) {
         if (n) { i += n - 1; continue; }
         if (present_arg(argc, argv, &i)) continue;   /* --fullscreen, --windowed, --vsync 0|1, ... */
         if (!strcmp(argv[i], "--run")) run = 1;
+        else if (!strcmp(argv[i], "--wide") && i + 1 < argc) wide_set(argv[++i]);
         else if (!strcmp(argv[i], "--classic")) g_classic = 1;
         else if (!strcmp(argv[i], "--bpp") && i + 1 < argc) g_bpp = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--game") && i + 1 < argc) game = argv[++i];
@@ -1067,6 +1173,7 @@ int main(int argc, char** argv) {
         else {
             printf("usage: " HOST_ID " [--run | --dry-run] [--classic] [--bpp 8|16] [--game DIR] [--rebased DIR] [--cd DIR] [--saves DIR]\n"
                    "       [--watchdog S] [--shot S FILE.bmp] [--key S VK] [--type S TEXT] [--click S X Y] [--control FILE] [--headless]\n"
+                   "       [--wide WxH | --wide off]\n"
                    "       [--profile S N] [--fps N] [--native-trace] [--callbacks]\n"
                    "A double-click, or no option, plays the game in ..\\game.\n");
             recomp_trace_help();
@@ -1138,6 +1245,15 @@ static DWORD WINAPI game_thread(LPVOID unused) {
     uint32_t span = native32_map(path, EXE_BASE);
     if (!span) { fprintf(stderr, "cannot map %s at 0x%08X\n", path, EXE_BASE); return 1; }
     printf("  mapped %-12s 0x%08X-0x%08X\n", EXE_NAME, EXE_BASE, EXE_BASE + span);
+    {
+        char archive[MAX_PATH], out[MAX_PATH];
+        _snprintf(archive, sizeof archive - 1, "%s\\" ARCHIVE, g_game_dir), archive[sizeof archive - 1] = 0;
+        _snprintf(out, sizeof out - 1, "%s\\" HOST_ID "_wide", g_host_dir), out[sizeof out - 1] = 0;
+        wide_start(archive, out);
+        if (g_wide_w) native32_dd_mode(g_wide_w, g_wide_h);
+        for (int i = 1, w, h; i < WIDES; i++)     /* any of them may be a server's */
+            if (sscanf(g_wides[i], "%dx%d", &w, &h) == 2) native32_dd_mode(w, h);
+    }
     int missing = native32_bind(EXE_BASE, g_shims, (int)(sizeof g_shims / sizeof g_shims[0]));
     printf("  imports: %d unresolved\n", missing);
 

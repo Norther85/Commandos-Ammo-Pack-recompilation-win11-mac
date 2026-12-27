@@ -52,8 +52,10 @@ two of them.
 
 ## Next
 
+0. The Mac: [mac-todo.md](mac-todo.md), what this day's Windows work means for it (the wide
+   picture, the size of network missions, full screen at the start).
 1. A PC and a Mac in one game, with the server on either. The PC's firewall has to let
-   in TCP 4321 and 4322.
+   in TCP 4321 and 4322, and 4323.
 2. On a Mac, by hand: save and load, and the sound effects in a BCD mission (it starts
    every one through `_AIL_start_sample_at@8`, new in `mss.c`).
 3. BCD by hand: a mission start to finish, and a save loaded after a restart.
@@ -110,9 +112,94 @@ and 15 times in the two copies, no fault, and a normal exit. BEL, rebuilt with
 the fix, was played over the network again too: no crash, a normal exit in both copies. The crash was never made to happen on purpose. The old
 programs are `<game>/build/before-fix.exe`, the logs `btcod/work/crash-2026-12-27/`.
 
-Still open in the tests' tooling: on the hidden desktop `players.py`'s pointer reaches the
-menu (the entry lights up), but its clicks do nothing and keys do not skip videos. (One
-click only selects an entry, see above: a second one was not tried there.)
+Clicks and keys on the hidden desktop did nothing at first. Windows 11 puts a window of its
+own (`UAC_InputIndicatorOverlayWnd`, visible, 0x0) into the program, `find_game_window` took
+it for the game's, and all test input went there. It now skips empty windows; tests can click
+through the menus and start a mission.
+
+## Wide picture (2026-12-27, Windows)
+
+`src/runtime/wide.c`, for both games. The idea is that of the resolution fix from
+modelrail.otenko.com (its program was not run, nothing of it is used): the fourth size,
+1024x768, becomes another one. Here no game file changes.
+
+| | BEL | BCD |
+|---|---|---|
+| change of the size (this, w, h, bpp) | `0x0059B260` | `0x0051F400` |
+| open of a file (this, path, flags) | `0x0062B060` | `0x00617090` |
+| drawing of a view of the map | `0x0061CE20` | `0x00614140` |
+| menu text `OVI4`: pointer / flags / bit | `0x7AF484` / `0x7AF4C8` / `0x10000` | `0x7253B8` / `0x725404` / `0x40000` |
+
+`HOST_WRAPS` in `run_lift.py` lets the host wrap these. What it took:
+
+- **The list of display modes.** The game asks DirectDraw first and goes back to 640x480 if
+  the size is not there; ours had only 4:3 ones. New in the toolkit: `native32_dd_mode`.
+- **Two files**, `<W>X<H>.WAD` (the frame) and `MENU<W>.BMP`, made from the user's own archive
+  into `build/<game>_wide`. With an archive the game never looks on the disk for them, except
+  for a file it opens to write (flags 1 or 2): the open is answered that way.
+- **The frame's pictures lie on their side.** `BARRA01` + `BARRA02` + the eye are the top bar
+  (337 + 633 + 54 = 1024), `BARS0000` + `BARS0001` the right one (337 + 386 + 45 = 768). Taken
+  the other way round at first: the top bar ended at 1334 of 1920.
+- **Past the edge of a narrow map** there were smears: a view is filled with black only when
+  its +0x80 is 0, and the game sets it when the map covers the view, always true up to
+  1024x768. Now it is always filled with a wide picture. BEL's first map is 1456 wide.
+- **The width has to divide by 8:** 1366 came out slanted, so it is 1360.
+
+Checked by script, hidden, in the first mission of both games: 1280x720, 1360x768, 1920x1080,
+off (1024x768 as before), and 1600x900 in BCD. Pictures looked at, no fault, zoom works. CPU of
+one core, BEL / BCD: 29% / 26% at 1024x768, 67% / 65% at 1920x1080.
+1280x720 is the default since the user asked for it (`WIDE_DEFAULT`, `host.c`): with no `wide=`
+in the ini and no option both games start with it, checked by script up to the menu. The bigger
+ones are marked as experimental in the F10 menu.
+The user opened both at 1920x1080 by hand, then at 1280x720, into the
+first mission: no fault in the logs. The user finds 1280x720 the better one and keeps 1920x1080
+as an experimental choice.
+**Network game, one player wide and one not** (BEL, by script, hidden, two copies and the original
+server on one PC): 1280x720 and 1024x768 got into one lobby and into mission 1, the same place on
+both screens, no fault. The game plays a network mission at 640x480 whatever the setting, so the
+wide picture is in the menus only there. Two copies share the made files, so each now makes its
+own and swaps it in whole (`make_file`, `wide.c`). `players.py --wide 1280x720,off` starts this.
+The user then played it by hand, the two side by side: works, no fault in the logs. The game asks
+for 640x480 for the lobby, and the mission stays at it (changed since, below).
+Not checked: other missions, a network game of BCD, and the F10 item
+itself. On a Mac the option is off: `wide.c` there only passes the calls on, and has not been
+built.
+
+### Network missions at a wide size (2026-12-27, Windows)
+
+The user's idea: the server says the size, and everybody has the same. A network mission is a
+state of its own in the game's state machine, and nothing sets a size on the way there: it stays
+at the lobby's 640x480 (BEL `0x0049E5F8`). Only the loading of a single mission sets the Video
+menu's size (BEL `0x0059B980`, state 3; wrapped first, never reached in a network game).
+
+| | BEL | BCD |
+|---|---|---|
+| a step of the state machine / the state in its object | `0x0059BF40` / `+0x108` | `0x00528290` / `+0x52C` |
+| a change of state asked for (this, state) | `0x00593870` | `0x0051EBE0` |
+| the lobby's states / a network mission | 11 to 13 / 14 | 13 to 15 / 16 |
+
+- **In:** the first step in the mission's state sets the size (`STEP_SHIM`, `wide.c`). **Back**
+  (Esc, the pause screen is the lobby's): 640x480 when the state is asked for (`GO_SHIM`). One
+  step later was too late: the lobby had put its parts in the middle of 1280x720 already.
+- **`commandos-server.exe`** (`server/win/server.c`) starts the untouched `mpserver.exe` and
+  answers on TCP 4323 with one line, `COMMANDOS 1280x720`. The host asks there just before the
+  game's `connect` to 4321 (`WSOCK32.dll#4`: imported by number), 1 s at most, and takes only a
+  size it knows. No answer, from a plain or a Mac's server: 640x480.
+- By script, hidden, two players on one PC, mission 1, in, Esc and back, both screens the same
+  and no fault: BEL 1920x1080 through the server, 1280x720 with the size given by hand, and the
+  plain `mpserver.exe` (640x480); BCD 1280x720 through the server.
+- Then the user by hand, BEL, two windows on a 1280x720 server: works, no fault in the logs.
+- Not checked: the end of a mission, two computers, more than two players, BCD at 1920x1080. Not on a Mac: its host does
+  not ask, so a Mac player has 640x480 on any server; whether sizes mix in one mission is not tried.
+
+### Full screen at the start, BEL (fixed 2026-12-27)
+
+Found by the user: with full screen saved in the ini, BEL opened wrong until F11 was pressed
+twice. BEL's window procedure holds its window at 640x480 in the corner. `active_proc` in
+`host.c` keeps those messages from it, but was put in only after the presenter had taken the
+window and made it full screen, so that first time was cut to 656x519 at 0,0 (BCD's was right).
+Now `keep_active` comes first. By script, hidden: BEL and BCD both 3440x1440 at 0,0 from the
+start, and the windowed start is as before. Not from the wide picture; older than that.
 
 ## The merge
 
@@ -132,7 +219,8 @@ A three-way merge of this repository's old copy with BEL's and The Longest
 Journey's: 48 files changed, 5 conflicts, in `win32hle/gdidc.c`, `kernel32_crt.c` and
 `user32.c`. Kept from BEL: the double-click code, `accept` in `wsock32.c`, the Mac app
 host and `tools/macport/`. From The Longest Journey: wide text and code page 1250.
-Fixed here: `native32.c`, the freed stand-in (above).
+Fixed here: `native32.c`, the freed stand-in (above), and `native32_dd_mode` (more display
+modes, for the wide picture).
 The Windows runtime and the merged `win32hle` are both compiled and used here. The merge
 also has to go back to the other projects, and so do these, made on the Mac on 2026-12-27:
 

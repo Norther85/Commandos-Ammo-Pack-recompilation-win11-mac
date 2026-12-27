@@ -296,6 +296,8 @@ void native32_on_present_take(int (*cb)(void* surface, int version, const void* 
  * since the last one (the host calls it from the game's message loop). 16- and
  * 32-bit modes. */
 void native32_dd_windowed(void);
+/* One more size for windowed DirectDraw's list of display modes (a wide one, say); up to 8. */
+void native32_dd_mode(int w, int h);
 void native32_dd_fps(int fps);   /* the cap on new frames a second (default 60; 0: none) */
 void native32_dd_flush(void);
 

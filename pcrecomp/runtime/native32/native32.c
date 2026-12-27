@@ -1791,16 +1791,24 @@ static HRESULT WINAPI ddw_getmode(int k, void* self, void* desc) {
     return hr;
 }
 /* EnumDisplayModes(self, flags, desc filter, context, callback): the guest's
- * callback (a guest address; native32 runs it) gets each of the modes. */
+ * callback (a guest address; native32 runs it) gets each of the modes, and those
+ * the host adds: a game that looks there first refuses a size that is not listed. */
+static int g_ddw_extra[8][2], g_ddw_extra_n;
+void native32_dd_mode(int w, int h) {
+    for (int i = 0; i < g_ddw_extra_n; i++) if (g_ddw_extra[i][0] == w && g_ddw_extra[i][1] == h) return;
+    if (g_ddw_extra_n < 8) g_ddw_extra[g_ddw_extra_n][0] = w, g_ddw_extra[g_ddw_extra_n++][1] = h;
+}
 static HRESULT WINAPI ddw_enum(int k, void* self, DWORD f, void* filter, void* ctx, void* cb) {
     static const int modes[][2] = { { 320, 200 }, { 320, 240 }, { 640, 400 }, { 640, 480 }, { 800, 600 },
                                     { 1024, 768 }, { 1280, 960 }, { 1600, 1200 } };
+    const int own = (int)(sizeof modes / sizeof modes[0]);
     typedef HRESULT (WINAPI *cb_t)(void*, void*);
     DWORD size = k >= 2 ? 0x7C : 0x6C, ff = filter ? *(DWORD*)((uint8_t*)filter + 4) : 0;
     (void)self, (void)f;
     for (int b = 0; b < 2; b++)
-        for (int i = 0; i < (int)(sizeof modes / sizeof modes[0]); i++) {
-            int bpp = b ? 32 : 16, w = modes[i][0], h = modes[i][1];
+        for (int i = 0; i < own + g_ddw_extra_n; i++) {
+            const int* mode = i < own ? modes[i] : g_ddw_extra[i - own];
+            int bpp = b ? 32 : 16, w = mode[0], h = mode[1];
             const uint8_t* q = (const uint8_t*)filter;
             if ((ff & 0x2) && *(DWORD*)(q + 0x08) != (DWORD)h) continue;
             if ((ff & 0x4) && *(DWORD*)(q + 0x0C) != (DWORD)w) continue;
