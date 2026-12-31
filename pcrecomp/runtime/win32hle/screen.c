@@ -257,6 +257,40 @@ static void to_game(int x, int y, int *gx, int *gy) {
     if (*gy >= h) *gy = h - 1;
 }
 
+/* A test's mouse, in the window's points: the desktop's own is left alone, and its moves
+ * and clicks over a test's window mean nothing (TESTS_MOUSE marks the test's). */
+#define TESTS_MOUSE 0x7E57u
+static SDL_atomic_t g_point_on, g_point_x, g_point_y;
+int hle_screen_tested;
+static void push_motion(int x, int y, int dx, int dy) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_MOUSEMOTION, e.motion.windowID = SDL_GetWindowID(g_win), e.motion.x = x, e.motion.y = y;
+    e.motion.xrel = dx, e.motion.yrel = dy, e.motion.which = TESTS_MOUSE;   /* xrel, yrel: for a mouse in relative mode */
+    SDL_PushEvent(&e);
+}
+void hle_screen_point(int x, int y) {
+    int ww, wh, dx, dy;
+    if (!g_win) return;
+    dx = SDL_AtomicGet(&g_point_on) ? x - SDL_AtomicGet(&g_point_x) : 0, dy = SDL_AtomicGet(&g_point_on) ? y - SDL_AtomicGet(&g_point_y) : 0;
+    SDL_AtomicSet(&g_point_x, x), SDL_AtomicSet(&g_point_y, y), SDL_AtomicSet(&g_point_on, 1);
+    SDL_GetWindowSize(g_win, &ww, &wh);
+    if (x < 0 || y < 0 || x >= ww || y >= wh) return;    /* the window hears of it only while it is over it */
+    push_motion(x, y, dx, dy);
+}
+void hle_screen_tap(int down) {
+    SDL_Event e;
+    int x = SDL_AtomicGet(&g_point_x), y = SDL_AtomicGet(&g_point_y), ww, wh;
+    if (!g_win) return;
+    SDL_GetWindowSize(g_win, &ww, &wh);
+    if (x < 0 || y < 0 || x >= ww || y >= wh) return;
+    SDL_zero(e);
+    e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP, e.button.windowID = SDL_GetWindowID(g_win);
+    e.button.button = SDL_BUTTON_LEFT, e.button.state = down ? SDL_PRESSED : SDL_RELEASED, e.button.clicks = 1;
+    e.button.x = x, e.button.y = y, e.button.which = TESTS_MOUSE;
+    SDL_PushEvent(&e);
+}
+
 #ifdef __EMSCRIPTEN__
 static void web_present(const uint16_t *fb, int w, int h, int dx, int dy, int dw, int dh, int mode, int cw, int ch) {
     MAIN_THREAD_ASYNC_EM_ASM({ if (Module['ra2Present']) Module['ra2Present']($0, $1, $2, $3, $4, $5, $6, $7, $8, $9); },
@@ -702,7 +736,9 @@ static int menu_event(const SDL_Event *e) {
         } else g_menu_eat_up = 0;
         return 1;
     case SDL_KEYDOWN: menu_key(e->key.keysym.scancode); return 1;
-    case SDL_KEYUP: case SDL_TEXTINPUT: case SDL_MOUSEWHEEL: return 1;
+    /* a key the game had down before the menu came: its release is the game's, or it stays down for it */
+    case SDL_KEYUP: return !(hle_input_vk((uint32_t)vk_of(e->key.keysym.scancode)) & 0x80);
+    case SDL_TEXTINPUT: case SDL_MOUSEWHEEL: return 1;
     default: return 0;
     }
 }
@@ -900,11 +936,12 @@ static void confine_update(void) {
     SDL_Rect r = want ? to_points(g_dst) : (SDL_Rect){ 0, 0, 0, 0 };
     int rel = want && g_want_rel;
     if (rel != g_rel) {
-        SDL_SetRelativeMouseMode(rel ? SDL_TRUE : SDL_FALSE);
+        if (!hle_screen_tested) SDL_SetRelativeMouseMode(rel ? SDL_TRUE : SDL_FALSE);
         g_rel = rel, g_rel_fx = g_rel_fy = 0;
         if (!rel && want) warp_to_cursor();              /* the desktop's pointer where the game's cursor is */
         fprintf(stderr, "[screen] mouse %s\n", rel ? "relative: the game has its movement" : "absolute");
     }
+    if (hle_screen_tested) return;                       /* the real mouse is not the test's to hold */
     if (want == held && (!want || !memcmp(&r, &at, sizeof r))) return;
     SDL_SetWindowMouseRect(g_win, want ? &r : NULL);
     SDL_SetWindowMouseGrab(g_win, want ? SDL_TRUE : SDL_FALSE);
@@ -917,6 +954,30 @@ static void confine_update(void) {
 #ifdef __EMSCRIPTEN__
 #include <emscripten/threading.h>
 #endif
+/* A key let go of while the window did not hear of it: in a menu of the top bar, whose own
+ * loop takes the events, or in something of the system's. SDL believes it held until it is
+ * pressed again, and so does the game: with Ctrl or Shift "held" Commandos' missions take Esc
+ * for Ctrl+Esc and show no menu, and with Cmd "held" no key reaches the game at all. So after
+ * such a menu, and when the keyboard itself goes on saying otherwise, SDL lets go of all keys;
+ * one that is really held comes again with its next repeat. */
+static void keys_check(void) {
+#ifdef __APPLE__
+    static uint32_t since;                               /* the two disagree since then */
+    SDL_Keymod m = SDL_GetModState();
+    int said = (m & KMOD_SHIFT ? 1 : 0) | (m & KMOD_CTRL ? 2 : 0) | (m & KMOD_ALT ? 4 : 0) | (m & KMOD_GUI ? 8 : 0);
+    int lost = g_win ? hle_menubar_keys_lost(said) : 0, held = 0, n;
+    uint32_t now = SDL_GetTicks();
+    if (!lost) { since = 0; return; }
+    if (lost == 1 && !since) since = now | 1;
+    if (lost == 1 && now - since < 200) return;          /* the release may be on its way */
+    const uint8_t *key = SDL_GetKeyboardState(&n);
+    while (n--) held += key[n] != 0;
+    since = 0;
+    if (!held) return;
+    fprintf(stderr, "[screen] %d key(s) let go of elsewhere\n", held);
+    SDL_ResetKeyboard();                                 /* the releases come as events, at the next look */
+#endif
+}
 int g_input_trace;                                         /* a host's --inputtrace */
 void hle_screen_pump(void) {
 #ifdef __EMSCRIPTEN__
@@ -933,8 +994,12 @@ void hle_screen_pump(void) {
             else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) fprintf(stderr, "[input] button %d %s at %d,%d\n", e.button.button, e.type == SDL_MOUSEBUTTONDOWN ? "down" : "up", e.button.x, e.button.y);
         }
 #endif
-        /* held down, F9 to F12 act once: F12 does not run through the scalings, F10 does not open and close its menu */
-        if (e.type == SDL_KEYDOWN && e.key.repeat && e.key.keysym.scancode >= SDL_SCANCODE_F9 && e.key.keysym.scancode <= SDL_SCANCODE_F12) continue;
+        /* held down, F9 to F12 act once: F12 does not run through the scalings, F10 does not open and close its menu.
+         * Nor does Esc a game's: Commandos closed it again half a second later */
+        if (e.type == SDL_KEYDOWN && e.key.repeat && ((e.key.keysym.scancode >= SDL_SCANCODE_F9 && e.key.keysym.scancode <= SDL_SCANCODE_F12)
+                                                      || e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)) continue;
+        if (hle_screen_tested && (e.type == SDL_MOUSEMOTION ? e.motion.which : e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP ? e.button.which
+                                  : e.type == SDL_MOUSEWHEEL ? 0 : TESTS_MOUSE) != TESTS_MOUSE) continue;
         if (g_menu_depth && menu_event(&e)) continue;
         if (g_menu_eat_up && e.type == SDL_MOUSEBUTTONUP) { g_menu_eat_up = 0; continue; }
         switch (e.type) {
@@ -1024,6 +1089,7 @@ void hle_screen_pump(void) {
         default: break;
         }
     }
+    keys_check();
     if (hle_screen_poll_hook) hle_screen_poll_hook();
     present(0);
     confine_update();
@@ -1037,6 +1103,11 @@ static void warp(int x, int y) {
     hle_dd_mode(&w, &h, &bpp);
     if (!g_win || !g_ren || g_rel || g_dst.w <= 0 || w <= 0 || h <= 0) return;   /* relative: there is no pointer to move */
     SDL_Rect p = to_points((SDL_Rect){ g_dst.x + x * g_dst.w / w, g_dst.y + y * g_dst.h / h, 0, 0 });
+    if (hle_screen_tested) {                             /* nor to move: the test's pointer goes there */
+        if (SDL_AtomicGet(&g_point_on)) SDL_AtomicSet(&g_point_x, p.x), SDL_AtomicSet(&g_point_y, p.y);
+        push_motion(p.x, p.y, 0, 0);
+        return;
+    }
     SDL_WarpMouseInWindow(g_win, p.x, p.y);
 }
 

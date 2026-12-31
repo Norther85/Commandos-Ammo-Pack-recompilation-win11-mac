@@ -1,8 +1,9 @@
 /*
  * mac.c - what the Mac hosts of both games share (bel/mac/port.c, btcod/mac/port.c), as
  * host.c has it for Windows: which wide picture takes the place of 1024x768, chosen in
- * the settings menu (Cmd+comma, or Picture in the top bar) and kept in <id>.window; and
- * the size of a network mission, which the server says. The picture itself is wide.c's.
+ * the settings menu (Cmd+comma, or Picture in the top bar) and kept in <id>.window; that the
+ * game starts in it; and the size of a network mission, which the server says. The picture
+ * itself is wide.c's.
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -32,10 +33,19 @@ hle_menu_item_t mac_menu[1] = {
 static void check(const char* size) {
     for (int i = 0; i < WIDES; i++) g_items[i].checked = !strcmp(size, g_wides[i]);
 }
+/* start=wide, or no such line: the game's next start is in the wide picture, whatever size it
+ * kept itself. Once it has written its settings after such a start they have the size, and
+ * start=game leaves it to them: another size, chosen in the game's Video menu, then stays. */
+static int g_next;                           /* chosen in this run, so for the next start */
+void wide_kept(void) {
+    const char* start = apphost_setting("start");
+    if (!g_next && (!start || strcmp(start, "game"))) apphost_set("start", "game");
+}
 void mac_menu_chosen(int id) {
     const char* size = g_wides[id - APPHOST_MENU];
     char note[64];
     apphost_set("wide", size);
+    apphost_set("start", "wide"), g_next = 1;
     check(size);
     snprintf(note, sizeof note, "wide picture %s from the next start", size);
     apphost_note(note);
@@ -86,8 +96,9 @@ static void ask_size(uint32_t ip, unsigned port) {
 
 void mac_setup(void) {
     char archive[1024], out[1100];
-    const char* kept = apphost_setting("wide");
+    const char *kept = apphost_setting("wide"), *start = apphost_setting("start");
     int w = 0, h = 0;
+    g_wide_first = !start || strcmp(start, "game") != 0;
     if (!kept) kept = g_wides[WIDE_DEFAULT];
     check(kept);
     if (g_option) kept = g_option;

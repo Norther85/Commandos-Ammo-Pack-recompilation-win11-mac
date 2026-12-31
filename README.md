@@ -165,17 +165,17 @@ are in `~/Library/Application Support/Commandos - Behind Enemy Lines` and
 ## Widescreen
 
 The original goes up to 1024x768. Here 1280x720 takes the place of 1024x768 and shows more of
-the map, on Windows and on a Mac.
-
-**Turn it on:** in the game open **Options / Video Options** and choose the last size in the
-list. It counts from the next mission or menu.
+the map, on Windows and on a Mac. The game starts in it and stays in it. (That it stays is new:
+checked with Behind Enemy Lines on a Mac, by script.)
 
 **Another size:**
 
 1. Press **F10**, on a Mac **Cmd+comma**, and open **Wide picture, in place of 1024x768**.
 2. Pick a size (below).
 3. Close the game and start it again.
-4. Choose the last size in **Options / Video Options**, if it is not chosen already.
+
+**One of the original's sizes:** choose it in the game, under **Options / Video Options**. It counts
+from the next mission or menu, and the game keeps it. The last size in that list is the wide picture.
 
 | Size | |
 |---|---|

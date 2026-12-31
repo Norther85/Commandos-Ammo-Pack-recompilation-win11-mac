@@ -19,6 +19,8 @@
  *     disk: its open (WIDE_OPEN; thiscall, path, flags) gets our path that way.
  *   - the name of the size in the Video menu is a cached string (WIDE_NAME, with
  *     its "read already" bit in WIDE_NAME_FLAGS): ours is put there first.
+ *   - which of the four it starts in the game keeps in COMANDO.CFG, and would not know
+ *     ours there (WIDE_SAVE, WIDE_READ, WIDE_PICK; at the end of this file).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -39,8 +41,14 @@
 #define STEP_LIFTED PASTE(lifted_sub_, WIDE_STEP)
 #define VIEW_SHIM PASTE(sub_, WIDE_VIEW)
 #define VIEW_LIFTED PASTE(lifted_sub_, WIDE_VIEW)
+#define SAVE_SHIM PASTE(sub_, WIDE_SAVE)
+#define SAVE_LIFTED PASTE(lifted_sub_, WIDE_SAVE)
+#define READ_SHIM PASTE(sub_, WIDE_READ)
+#define READ_LIFTED PASTE(lifted_sub_, WIDE_READ)
+#define PICK_SHIM PASTE(sub_, WIDE_PICK)
+#define PICK_LIFTED PASTE(lifted_sub_, WIDE_PICK)
 
-int g_wide_w, g_wide_h, g_net_w, g_net_h;
+int g_wide_w, g_wide_h, g_net_w, g_net_h, g_wide_first;
 
 static uint32_t s_now_w, s_now_h;          /* the size last asked for */
 void MODE_LIFTED(void);
@@ -358,4 +366,41 @@ void GO_SHIM(void) {
     uint32_t to = MEM32(g_esp + 4);
     if (g_net_w && MEM32(g_ecx + WIDE_STATE) == WIDE_NET && to >= WIDE_LOBBY && to < WIDE_NET) set_mode(g_ecx, 640, 480);
     GO_LIFTED();
+}
+
+/* What a line of the Options does (thiscall, its number): the four sizes of the Video menu are
+ * WIDE_PICK_FIRST and the three after it. */
+static uint32_t s_picked_w;                /* the width picked there, 1024 for ours; 0: none yet */
+void PICK_LIFTED(void);
+void PICK_SHIM(void) {
+    static const uint32_t w[] = { 512, 640, 800, 1024 };
+    uint32_t line = MEM32(g_esp + 4) - WIDE_PICK_FIRST;
+    if (line < 4) s_picked_w = w[line];
+    PICK_LIFTED();
+}
+
+/* The game writes its settings when it is quit (thiscall, the file's name). Which of its
+ * four sizes to start in next it tells by the width there is at that moment (WIDE_NOW_W in
+ * the object at WIDE_NOW), and it knows 512, 800 and 1024: any other counts as 640. So after a
+ * wide picture the next start was at 640x480, each time. The width it sees here is the one picked
+ * in the Video menu, or with none picked the one it had read: not that of a film or of a network
+ * game's lobby either, which are nobody's choice. */
+void SAVE_LIFTED(void);
+void SAVE_SHIM(void) {
+    uint32_t screen = MEM32(WIDE_NOW), now = MEM32(screen + WIDE_NOW_W);
+    uint32_t kept = s_picked_w ? s_picked_w : MEM32(g_ecx + WIDE_KEPT);
+    if ((int32_t)kept > 0) MEM32(screen + WIDE_NOW_W) = kept;
+    SAVE_LIFTED();
+    MEM32(screen + WIDE_NOW_W) = now;
+    wide_kept();
+}
+
+/* And reads them when it starts (thiscall, the file's name); the size waits at WIDE_KEPT, width and
+ * height, until the main menu. The file the game comes with says 800x600, and the ones written
+ * before the above was mended say 640x480. */
+void READ_LIFTED(void);
+void READ_SHIM(void) {
+    uint32_t settings = g_ecx;
+    READ_LIFTED();
+    if (g_wide_w && g_wide_first) MEM32(settings + WIDE_KEPT) = 1024, MEM32(settings + WIDE_KEPT + 4) = 768;
 }

@@ -39,8 +39,9 @@ from games import GEN as OUT, MODULES, ROOT, WORK                               
 HOST_BODIES = {}
 # Functions the host stands in front of (src/runtime/wide.c): the lifted body is
 # named lifted_sub_X and the host's sub_X calls it. The change of the picture's size, and
-# the game's open of a file, its drawing of a view of the map, and its state machine's step and change of state.
-HOST_WRAPS = {'Comandos.exe': {0x0059B260, 0x0062B060, 0x0061CE20, 0x0059BF40, 0x00593870}, 'coman_mp.exe': {0x0051F400, 0x00617090, 0x00614140, 0x00528290, 0x0051EBE0}}
+# the game's open of a file, its drawing of a view of the map, its state machine's step and change of state, its
+# writing and reading of its settings, and what a choice in its Options does.
+HOST_WRAPS = {'Comandos.exe': {0x0059B260, 0x0062B060, 0x0061CE20, 0x0059BF40, 0x00593870, 0x005BA540, 0x005BAA90, 0x005A1730}, 'coman_mp.exe': {0x0051F400, 0x00617090, 0x00614140, 0x00528290, 0x0051EBE0, 0x0055CB40, 0x0055D1F0, 0x0054BC50}}
 # A coroutine save the host implements (Discworld Noir's scheduler needed
 # one): calls to it get an eh32 landing pad. None in Commandos.
 SCHED_SAVE = None

@@ -53,6 +53,14 @@ here has been played by hand yet.**
 ## 5. Not checked on either system
 
 - [ ] The F10 item itself, pressed by hand (Windows).
+- [x] The size kept for the next start: after a wide picture it was 640x480 every time (found by the user on a Mac,
+      2026-12-31). Fixed, how is in [plan.md](plan.md): BEL on a Mac, all cases (script).
+- [ ] The same for BCD, and for both games **on Windows**. `wide.c`, `host.c`, `run_lift.py` and `commandos.cmake`
+      changed: lift, build, then QUIT GAME at 1280x720 and start again; the same with a size of the Video menu, with one
+      picked in the F10 menu, and after a network game.
+- [x] Esc that shows no menu in a mission (the user, BEL on a Mac, 2026-12-31): two causes found and mended
+      (script, in full screen and in a window; [plan.md](plan.md)).
+- [ ] Esc in a mission on a Mac, by hand, for longer than a minute's test.
 - [ ] Later missions, and the end of a mission in a network game.
 - [ ] The expansion's network game by hand at a wide size.
 - [ ] The Start menu shortcut of the server (`build.ps1`).

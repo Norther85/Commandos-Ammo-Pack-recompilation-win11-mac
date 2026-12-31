@@ -367,8 +367,16 @@ static void picture_menu(void* m) {
     }
     AppendMenuA((HMENU)m, MF_POPUP, (UINT_PTR)sub, "Wide picture, in place of 1024x768 (from the next start)");
 }
+/* start=wide, or no such line: the game starts in the wide picture, whatever size it kept itself.
+ * start=game, once its own settings have the size: then those say it (mac.c has the same). */
+static int g_next;                   /* chosen in this run, so for the next start */
 static void picture_command(int id) {
-    if (id >= 1 && id <= WIDES) present_ini_set("display", "wide", g_wides[id - 1]);
+    if (id < 1 || id > WIDES) return;
+    present_ini_set("display", "wide", g_wides[id - 1]);
+    present_ini_set("display", "start", "wide"), g_next = 1;
+}
+void wide_kept(void) {
+    if (!g_next) present_ini_set("display", "start", "game");
 }
 
 static uint32_t* g_frame;            /* the last picture, 0x00RRGGBB */
@@ -1126,6 +1134,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     present_load_settings();   /* the ini beside the program; the command line wins */
     { char v[32]; present_ini_get("display", "wide", g_wides[WIDE_DEFAULT], v, sizeof v); wide_set(v); }
+    { char v[32]; present_ini_get("display", "start", "wide", v, sizeof v); g_wide_first = strcmp(v, "game") != 0; }
     /* Vsync as the ini says (on): the frames are shown on the presenter's
      * own thread, so its wait for the display never holds the game. */
     for (int i = 1; i < argc; i++) {

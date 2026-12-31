@@ -272,6 +272,56 @@ window and made it full screen, so that first time was cut to 656x519 at 0,0 (BC
 Now `keep_active` comes first. By script, hidden: BEL and BCD both 3440x1440 at 0,0 from the
 start, and the windowed start is as before. Not from the wide picture; older than that.
 
+### The size kept for the next start (fixed 2026-12-31)
+
+Found by the user on a Mac: BEL started in a low resolution every time. Which of its four sizes it starts
+in the game keeps in `COMANDO.CFG` (`.INITSIZE`, 1 to 4), and it tells it by the width there is when it is
+quit: 512 is 1, 800 is 3, 1024 is 4, anything else 2. So after a wide picture the next start was at
+640x480, whatever `wide=` said, and on Windows it has to be the same. No test had shown it: `quit` in a
+`--control` file ends the program before the game writes the file, only its own QUIT GAME does.
+
+| | BEL | BCD |
+|---|---|---|
+| writes its settings (this, file name) | `0x005BA540` | `0x0055CB40` |
+| reads them (this, file name); the size waits in its object | `0x005BAA90`; `+0x260`, `+0x264` | `0x0055D1F0`; `+0x264`, `+0x268` |
+| the width there is now | `[0x7B72E4]+0x2C` | `[0x731034]+0x20` |
+| what a line of the Options does (this, line); the four sizes | `0x005A1730`; 0x24 to 0x27 | `0x0054BC50`; 0x26 to 0x29 |
+
+- `wide.c` stands in front of all three. While the game writes, it sees the width picked in the Video
+  menu, or with none picked the one it had read. Not the one there is: that can be a film's or a network
+  lobby's. Nor can the game's state tell them apart: the lobby asks for its 640x480 (BEL `0x0049E5F8`)
+  before it changes the state (`0x0049E601`).
+- **`start=`**, beside `wide=`. Missing or `wide`: the next start is in the wide picture, whatever
+  `COMANDO.CFG` says. Once the game has written its settings it is `game`, and they say it. So a new
+  player starts in 1280x720, and so does one whose file still has the 2 of before; a size picked in the
+  Video menu stays; and one picked in our menu is there at the next start by itself.
+- By script on a Mac, no window or an invisible one, BEL, each ended with QUIT GAME: an old 2, a new
+  player, 640x480 picked in the Video menu, 1280x720 and 1920x1080 picked in our menu, and `wide=off`,
+  where the fourth size is 1024x768 as before. The old 2 and our menu's sizes through the next start too.
+- Not done: BCD, whose addresses were read in the code only, and both games on Windows (`host.c`). They
+  have to be lifted, built and tested again. A network game was not played after the change.
+
+### Esc that shows no menu in a mission (2026-12-31)
+
+Seen by the user, BEL on a Mac. It never came in a test of plain play: 379 times Esc, in two missions at
+640x480 and 1280x720, after each key alone, the letters with Ctrl and Shift, and random clicks, tools and
+orders. (F1, Ctrl+B and P open the help, the notes and the pause: there the first Esc closes that, and the
+next one shows the menu. That is the game's own.) Two things give just what the user saw, and which of
+them it was is not known:
+
+- **A key whose release got lost.** In a mission the game wants every key with its own modifiers
+  (`0x00600A90`, table `0x772438`, 24 bytes a row): with Ctrl or Shift held Esc does nothing. With Option
+  held keys come as `WM_SYSKEYDOWN`, which the game leaves alone (`0x0063E8F0`); with Cmd held
+  `screen.c` passes none on. The mouse goes on working. While a menu of the Mac's top bar is open, its own
+  loop takes the events, the release of a key among them: SDL then believes Ctrl held, and so did the game.
+- **Esc held for longer than half a second.** The key repeats, and the menu closes at an Esc once it has
+  been there for ten of its frames (`0x0058AD60`).
+
+Both are mended in the toolkit's `screen.c` (below). By script, on the user's screen, in the app started as
+from the Finder: in full screen, after another program was in front, after our settings menu, in a window
+and in full screen again, Esc shows the menu each time; with a Ctrl lost in a menu it does not as it was,
+and does now. SDL's idea of who has the keyboard was right all the time. Not checked: by hand.
+
 ## The merge
 
 - `ammo-recomp/` became `commandos-recomp/`: shared tools and host, with `bel/` and
@@ -325,6 +375,17 @@ Taken over that evening from Jagged Alliance 2's copy, which was ahead of this o
   `kernel32.c`: `VirtualLock`, `VirtualUnlock`.
 - `kernel32_ext.c`, `hle_path.c`: `OPEN_ALWAYS` opens a file that is there, and a file that is not
   there is answered from the folder's list, read again when it is older than 2 s.
+
+Made on 2026-12-31, for the Mac:
+
+- `win32hle/screen.c`, `keys_check`, and `hle_menubar_keys_lost` in `menubar.m`: after a menu of the top bar,
+  and when the keyboard itself says for 200 ms that a modifier SDL believes held is not, SDL lets go of all keys.
+- `win32hle/screen.c`: a held Esc acts once, as F9 to F12 do; and a key that was down when our settings menu
+  opened is let go of for the game too.
+- `win32hle/apphost.c`: `down`, `up`, `held`, `point` and `tap` in a `--control` file, and `press Ctrl+` for a key whose
+  release never comes. A test's window leaves the real mouse alone (`hle_screen_tested`, from Commandos 3's copy).
+
+The other projects have the same code in `win32hle`; whether the fault shows in their games is not known.
 
 The toolkit's 18 self-tests pass with all of it. The first three have to go back to Jagged
 Alliance 2, and the rest to the other projects.

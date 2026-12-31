@@ -18,6 +18,7 @@
 #include "win32hle.h"
 
 static int g_picked;
+static int g_was_open;                                   /* a menu of the bar, since hle_menubar_keys_lost last looked */
 static void (*g_checks)(void);
 
 @interface HleMenuBar : NSObject <NSMenuItemValidation>
@@ -62,10 +63,22 @@ void hle_menubar(const char *title, const hle_menu_item_t *items, int n, int set
         [bar insertItem:mine atIndex:1];
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserverForName:NSMenuDidBeginTrackingNotification object:bar queue:nil usingBlock:^(NSNotification *x) { (void)x; hle_block_begin(); }];
-        [nc addObserverForName:NSMenuDidEndTrackingNotification object:bar queue:nil usingBlock:^(NSNotification *x) { (void)x; hle_block_end(); }];
+        [nc addObserverForName:NSMenuDidEndTrackingNotification object:bar queue:nil usingBlock:^(NSNotification *x) { (void)x; hle_block_end(); g_was_open = 1; }];
     }
 }
 
+/* What is held down is the keyboard's to say, not the events': those that came while a menu
+ * was open went to the menu. */
+int hle_menubar_keys_lost(int said) {
+    int open = g_was_open;
+    g_was_open = 0;
+    if (open) return 2;
+    if (!said) return 0;
+    NSEventModifierFlags f = NSEvent.modifierFlags;
+    int held = (f & NSEventModifierFlagShift ? 1 : 0) | (f & NSEventModifierFlagControl ? 2 : 0)
+             | (f & NSEventModifierFlagOption ? 4 : 0) | (f & NSEventModifierFlagCommand ? 8 : 0);
+    return (said & ~held) != 0;
+}
 int hle_menubar_picked(void) {
     int id = g_picked;
     g_picked = 0;
@@ -79,7 +92,8 @@ static void post_key(NSEventType type, NSEventModifierFlags flags, NSString *ch,
                                   windowNumber:NSApp.keyWindow.windowNumber context:nil characters:ch charactersIgnoringModifiers:ch
                                      isARepeat:NO keyCode:code] atStart:NO];
 }
-/* "F12", "Cmd+,", "Ctrl+Cmd+F": the key as the keyboard sends it, so both SDL and AppKit get it. */
+/* "F12", "Cmd+,", "Ctrl+Cmd+F": the key as the keyboard sends it, so both SDL and AppKit get it.
+ * "Ctrl+", "Ctrl+Cmd+": those pressed, and no release, as when a menu had it. */
 void hle_menubar_press(const char *keys) {
     static const struct { const char *name; unsigned short code, ch; } known[] = {
         { "F9", 101, NSF9FunctionKey }, { "F10", 109, NSF10FunctionKey }, { "F11", 103, NSF11FunctionKey }, { "F12", 111, NSF12FunctionKey },
@@ -88,6 +102,14 @@ void hle_menubar_press(const char *keys) {
     };
     const char *plus = strrchr(keys, '+'), *name = plus ? plus + 1 : keys;
     int ctrl = strstr(keys, "Ctrl+") != NULL, cmd = strstr(keys, "Cmd+") != NULL;
+    if (plus && !*name) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSEventModifierFlags f = 0;
+            if (ctrl) post_key(NSEventTypeFlagsChanged, f |= NSEventModifierFlagControl | 0x1, @"", 59);
+            if (cmd) post_key(NSEventTypeFlagsChanged, f |= NSEventModifierFlagCommand | 0x8, @"", 55);
+        });
+        return;
+    }
     for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
         if (strcasecmp(name, known[i].name)) continue;
         unichar c = known[i].ch;

@@ -424,6 +424,9 @@ extern void (*hle_screen_settings_hook)(const char *scale, int bars, int fullscr
 void hle_screen_fullscreen(int on);        /* as F11 does, the settings hook told */
 void hle_screen_confine(int on);           /* hold the mouse in the picture while focused (default on) */
 void hle_screen_let_go(void);              /* let go of it until a click in the window, as Ctrl+Cmd does */
+void hle_screen_point(int x, int y);       /* a test's: from now on as if the pointer were there, in the window's points */
+void hle_screen_tap(int down);             /* a test's: the left button, where hle_screen_point has put it */
+extern int hle_screen_tested;              /* 1: a test drives the window (--control), which then neither holds, moves nor listens to the desktop's pointer */
 void hle_screen_shown(const char *file);    /* the next picture as the window shows it, scaled and all, to a .bmp (a test's) */
 const char *hle_screen_settings(int *bars, int *fullscreen);   /* the scaling now; bars and fullscreen if asked */
 /* A popup menu over the picture, the kind the Windows presenter opens on F10:
@@ -449,7 +452,8 @@ int  hle_screen_menu_open(void);
  * for hle_menubar_picked (0: nothing), which the host asks at its poll. */
 void hle_menubar(const char *title, const hle_menu_item_t *items, int n, int settings, void (*checks)(void));
 int  hle_menubar_picked(void);
-void hle_menubar_press(const char *keys);  /* a test's: "F12", "Cmd+," as the keyboard sends it */
+int  hle_menubar_keys_lost(int said);      /* said: 1 Shift, 2 Ctrl, 4 Option, 8 Cmd, believed held; 1: some are not; 2: a menu of the bar was open since the last call */
+void hle_menubar_press(const char *keys);  /* a test's: "F12", "Cmd+," as the keyboard sends it; "Ctrl+": pressed, and its release never comes */
 void hle_menubar_click(const char *path);  /* a test's: "Picture/Scaling/CRT" */
 #endif
 int  hle_screen_desktop(int *w, int *h);  /* the display's size (logical on a Mac); 0 headless */

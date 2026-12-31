@@ -176,6 +176,7 @@ static uint32_t parse_vk(const char *s) {
     static const struct { const char *n; uint32_t vk; } t[] = {
         { "enter", 0x0D }, { "return", 0x0D }, { "esc", 0x1B }, { "escape", 0x1B }, { "space", 0x20 }, { "tab", 0x09 },
         { "left", 0x25 }, { "up", 0x26 }, { "right", 0x27 }, { "down", 0x28 }, { "backspace", 0x08 },
+        { "shift", 0x10 }, { "ctrl", 0x11 }, { "alt", 0x12 },
     };
     for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) if (!strcasecmp(s, t[i].n)) return t[i].vk;
     if ((s[0] == 'F' || s[0] == 'f') && s[1] >= '1' && s[1] <= '9') return 0x70 + (uint32_t)atoi(s + 1) - 1;
@@ -191,6 +192,15 @@ static void test_key(uint32_t vk) {
     uint32_t sc = vk_scan(vk);
     mach_enter(); hle_input_key(1, vk, sc); mach_leave();
     sleep_ms(80);
+    mach_enter(); hle_input_key(0, vk, sc); mach_leave();
+}
+/* Held for ms, as a keyboard left as Apple sets it repeats it: after 0.5 s, then each 90 ms. */
+static void test_held(uint32_t vk, int ms) {
+    uint32_t sc = vk_scan(vk);
+    for (int at = 0, step = 500; at < ms; at += step, step = 90) {
+        mach_enter(); hle_input_key(1, vk, sc); mach_leave();
+        sleep_ms(at + step < ms ? step : ms - at);
+    }
     mach_enter(); hle_input_key(0, vk, sc); mach_leave();
 }
 static void test_type(const char *s) {                   /* each letter as its key, unshifted */
@@ -221,9 +231,13 @@ static void test_shot(double at, const char *file) {
 
 /* --control FILE: a test drives the running game by adding lines to FILE:
  * "move X Y", "click X Y", "rclick X Y" (the right button), "key KEY",
+ * "down KEY", "up KEY", "held MS KEY" (with its repeats),
  * "type TEXT", "shot FILE", "shown FILE" (the window as it is, scaled: a .bmp),
- * "quit". "key" goes straight to the game; on a Mac "press KEYS" is a key as the
- * window gets it (F12, Cmd+,) and "bar MENU/ITEM" a click in the top bar. */
+ * "quit". Those go straight to the game. "point X Y" is as if the desktop's pointer
+ * were there, counted from the window's corner in its points, and "tap" the left button
+ * there: through the window, and the real mouse stays free. On a Mac "press KEYS" is a
+ * key as the window gets it (F12, Cmd+,; "Ctrl+" a Ctrl whose release never comes) and
+ * "bar MENU/ITEM" a click in the top bar. */
 static char g_control[1024];
 static void *control_thread(void *arg) {
     (void)arg;
@@ -246,6 +260,13 @@ static void *control_thread(void *arg) {
             else if (sscanf(line, "rclick %d %d", &x, &y) == 2) test_press(0x0204, x, y);
             else if (sscanf(line, "move %d %d", &x, &y) == 2) { mach_enter(); hle_input_mouse(0x0200, x, y); mach_leave(); }
             else if (!strncmp(line, "key ", 4)) test_key(parse_vk(line + 4));
+            else if (!strncmp(line, "down ", 5) || !strncmp(line, "up ", 3)) {
+                uint32_t vk = parse_vk(strchr(line, ' ') + 1);
+                mach_enter(); hle_input_key(line[0] == 'd', vk, vk_scan(vk)); mach_leave();
+            }
+            else if (sscanf(line, "held %d %n", &x, &y) == 1) test_held(parse_vk(line + y), x);
+            else if (sscanf(line, "point %d %d", &x, &y) == 2) hle_screen_point(x, y);
+            else if (!strcmp(line, "tap")) hle_screen_tap(1), sleep_ms(120), hle_screen_tap(0);
             else if (!strncmp(line, "type ", 5)) test_type(line + 5);
             else if (!strcmp(line, "quit")) hle_exit(0);
 #ifdef __APPLE__
@@ -377,9 +398,10 @@ static void usage(const char *prog) {
             "  --key S KEY       press KEY at S seconds: enter, esc, space, f1, a, 0x0D ... (repeatable)\n"
             "  --click S X Y     click the game's screen at X,Y at S seconds (repeatable)\n"
             "  --quit S          end the run at S seconds\n"
-            "  --control FILE    do what is added to FILE, a line each: move X Y, click X Y, key KEY, type TEXT,\n"
-            "                    shot FILE, shown FILE (the window, scaled), press KEYS (on a Mac, a key as the\n"
-            "                    window gets it: F12, Cmd+,), bar MENU/ITEM (its top bar), quit\n%s%s",
+            "  --control FILE    do what is added to FILE, a line each: move X Y, click X Y, rclick X Y, key KEY,\n"
+            "                    down KEY, up KEY, held MS KEY, type TEXT, shot FILE, shown FILE (the window,\n"
+            "                    scaled), point X Y and tap (the mouse, in the window's points), press KEYS (on a\n"
+            "                    Mac, a key as the window gets it: F12, Cmd+,), bar MENU/ITEM (its top bar), quit\n%s%s",
             prog, apphost->usage ? apphost->usage : "", apphost->usage ? "\n" : "");
 }
 
@@ -726,6 +748,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     if (strict && g_unanswered) return 1;
 
     window_as_left(scale, look, &fullscreen);      /* with no window too: a port's own settings are in it */
+    hle_screen_tested = g_control[0] != 0;
     if (hle_screen_open(g->title, fullscreen, headless) != 0) return 69;
     if (!headless) picture_ready();
     if (g->setup) g->setup(argc, argv);

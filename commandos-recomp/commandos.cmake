@@ -3,7 +3,7 @@
 # btcod/CMakeLists.txt are the projects; each calls
 #
 #   commandos_game(<target> EXE <exe> TITLE <title> REG <1.0|1.0MP> [TICK <address>]
-#                  ARCHIVE <file> WIDE <eleven values, src/runtime/wide.c>)
+#                  ARCHIVE <file> WIDE <eighteen values, src/runtime/wide.c>)
 #
 # (the Mac's network server, server/CMakeLists.txt, has no picture and gives neither)
 #
@@ -44,7 +44,15 @@ function(commandos_game target)
     list(GET G_WIDE 8 lobby)
     list(GET G_WIDE 9 net)
     list(GET G_WIDE 10 go)
-    set(wide WIDE_MODE=${mode} WIDE_OPEN=${open} WIDE_VIEW=${view} WIDE_NAME=${name} WIDE_NAME_FLAGS=${flags} WIDE_NAME_BIT=${bit} WIDE_STEP=${step} WIDE_STATE=${state} WIDE_LOBBY=${lobby} WIDE_NET=${net} WIDE_GO=${go})
+    list(GET G_WIDE 11 save)
+    list(GET G_WIDE 12 read)
+    list(GET G_WIDE 13 now)
+    list(GET G_WIDE 14 now_w)
+    list(GET G_WIDE 15 kept)
+    list(GET G_WIDE 16 pick)
+    list(GET G_WIDE 17 first)
+    set(wide WIDE_MODE=${mode} WIDE_OPEN=${open} WIDE_VIEW=${view} WIDE_NAME=${name} WIDE_NAME_FLAGS=${flags} WIDE_NAME_BIT=${bit} WIDE_STEP=${step} WIDE_STATE=${state} WIDE_LOBBY=${lobby} WIDE_NET=${net} WIDE_GO=${go}
+      WIDE_SAVE=${save} WIDE_READ=${read} WIDE_NOW=${now} WIDE_NOW_W=${now_w} WIDE_KEPT=${kept} WIDE_PICK=${pick} WIDE_PICK_FIRST=${first})
   endif()
 
   if(NOT WIN32)
